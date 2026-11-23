@@ -51,14 +51,27 @@ REFINEMENT_PASSES = 3         # extra passes: each camera (000 too) re-aligned a
 # ---------------------------------------------------------------------------
 # Loading
 # ---------------------------------------------------------------------------
-def load_scene_clouds(scene_folder):
-    """Returns the image names (e.g. '000') and the point clouds of a scene, in order."""
+def scene_cloud_names(scene_folder):
+    """Image names (e.g. '000') of the point clouds of a scene, in order."""
     folder = os.path.join(scene_folder, "point_clouds")
     names = sorted(os.path.splitext(f)[0] for f in os.listdir(folder) if f.lower().endswith(".ply"))
     if not names:
         raise FileNotFoundError(f"No .ply files found in {folder}")
+    return names
+
+
+def load_scene_clouds(scene_folder):
+    """Returns the image names (e.g. '000') and the point clouds of a scene, in order."""
+    names = scene_cloud_names(scene_folder)
+    folder = os.path.join(scene_folder, "point_clouds")
     clouds = [o3d.io.read_point_cloud(os.path.join(folder, name + ".ply")) for name in names]
     return names, clouds
+
+
+def registration_steps(num_clouds):
+    """How many times register_scene() calls progress(): one per camera in the chain,
+    plus one per camera in every refinement pass. Used to size the progress bar."""
+    return (num_clouds - 1) + REFINEMENT_PASSES * num_clouds
 
 
 # ---------------------------------------------------------------------------
@@ -128,7 +141,7 @@ def global_registration_open3d(source_down, target_down, source_fpfh, target_fpf
     return result.transformation
 
 
-def ransac_candidates(global_registration, source_down, target_down, source_fpfh, target_fpfh):
+def ransac_candidates(source_down, target_down, source_fpfh, target_fpfh):
     """Runs RANSAC RANSAC_ATTEMPTS times and returns the DIFFERENT answers it gave.
 
     Why: in about 1 of 5 runs RANSAC returns a wrong T (in level_1, camera 005 rotated
@@ -139,7 +152,7 @@ def ransac_candidates(global_registration, source_down, target_down, source_fpfh
     """
     candidates = []
     for attempt in range(RANSAC_ATTEMPTS):
-        T = global_registration(source_down, target_down, source_fpfh, target_fpfh)
+        T = global_registration_open3d(source_down, target_down, source_fpfh, target_fpfh)
         if not any(same_pose(T, other) for other in candidates):
             candidates.append(T)
     return candidates
@@ -172,16 +185,14 @@ def refine_icp(source, target, T_initial):
 # ---------------------------------------------------------------------------
 # Whole scene
 # ---------------------------------------------------------------------------
-def register_scene(clouds, names, method="open3d", verbose=True):
+def register_scene(clouds, names, verbose=True, progress=None):
     """Returns the list of T_camera0_camera (4x4), one per cloud.
 
-    method: "open3d" -> Open3D RANSAC (default)
-            "custom" -> Dinis's hand-written RANSAC (registration_custom.py), for comparison
+    The initial estimate always comes from Open3D's RANSAC (FPFH matches).
+    progress: optional callable with no arguments, called registration_steps(len(clouds)) times
+              (once per finished camera), to drive a progress bar.
     """
-    if method == "custom":
-        from registration_custom import global_registration_custom as global_registration
-    else:
-        global_registration = global_registration_open3d
+    tick = progress if progress is not None else (lambda: None)
 
     features_clouds = [preprocess_for_features(c) for c in clouds]
     features = [compute_fpfh(c) for c in features_clouds]
@@ -199,7 +210,7 @@ def register_scene(clouds, names, method="open3d", verbose=True):
         if i == len(clouds) - 1 and i - 1 != 0:
             neighbours.append(0)
         candidates = [(j, T_j_i) for j in neighbours
-                      for T_j_i in ransac_candidates(global_registration, features_clouds[i], features_clouds[j],
+                      for T_j_i in ransac_candidates(features_clouds[i], features_clouds[j],
                                                      features[i], features[j])]
 
         # Refinement: ICP against every cloud already aligned (normals are rotated by transform()).
@@ -221,6 +232,7 @@ def register_scene(clouds, names, method="open3d", verbose=True):
 
         transforms.append(T)
         aligned_icp.append(transformed(icp_clouds[i], T))
+        tick()
 
     # Extra passes: now that every cloud is roughly in place, re-align each camera
     # against all the OTHER clouds (including the ones after it, e.g. 007 next to 000).
@@ -234,6 +246,7 @@ def register_scene(clouds, names, method="open3d", verbose=True):
             others = merge([c for k, c in enumerate(aligned_icp) if k != i])
             transforms[i], icp_result = refine_icp(icp_clouds[i], others, transforms[i])
             aligned_icp[i] = transformed(icp_clouds[i], transforms[i])
+            tick()
         T0_inv = np.linalg.inv(transforms[0])
         transforms = [T0_inv @ T for T in transforms]
         aligned_icp = [transformed(c, T) for c, T in zip(icp_clouds, transforms)]

@@ -67,6 +67,13 @@ MIN_CLUSTER_PTS = 30          # minimum points needed to fit a seed box
 SEARCH_MAX_POINTS = 12000     # subsample size during candidate search for speed
 SEARCH_MAX_NFEV = 60          # cap least_squares evaluations per candidate during search
 
+# Speed (see _fit_boxes). None of these change the objective, only how it is minimised.
+FINAL_MAX_POINTS = 60000      # the final fit uses a random subsample of this many points (0 = all of them) ...
+POLISH_NFEV = 3               # ... followed by a short polish on ALL the points (0 = no polish; 1 is not enough)
+FTOL = 1e-6                   # least_squares stops when the cost improves by less than FTOL (relative); default 1e-8
+XTOL = 1e-6                   # ... or when the parameters move by less than XTOL (relative); default 1e-8
+FD_REL_STEP = np.sqrt(np.finfo(float).eps)   # finite-difference step of the Jacobian (same as scipy's)
+
 
 def box_surface_distances(points: np.ndarray, params: np.ndarray) -> np.ndarray:
     """Unsigned distance from N points (table frame) to 1 box [x, y, z, yaw, L, W, H]."""
@@ -81,6 +88,23 @@ def box_surface_distances(points: np.ndarray, params: np.ndarray) -> np.ndarray:
     d = np.abs(q) - np.array([L / 2.0, W / 2.0, H / 2.0])
     outside = np.linalg.norm(np.maximum(d, 0.0), axis=1)
     inside = np.minimum(np.max(d, axis=1), 0.0)
+    return outside - inside
+
+
+def _surface_distances_cols(px: np.ndarray, py: np.ndarray, pz: np.ndarray, params: np.ndarray) -> np.ndarray:
+    """Same as box_surface_distances, on the point coordinates as three contiguous 1D arrays.
+
+    A z-up box only rotates in xy, so z needs no matrix product, and 1D arrays avoid the (N, 3)
+    temporaries. This is the inner loop of the optimisation (called 7K times per Jacobian).
+    """
+    x, y, z, yaw, L, W, H = params
+    ca, sa = np.cos(yaw), np.sin(yaw)
+    dx, dy = px - x, py - y
+    qx = np.abs(ca * dx + sa * dy) - L / 2.0
+    qy = np.abs(ca * dy - sa * dx) - W / 2.0
+    qz = np.abs(pz - (z + H / 2.0)) - H / 2.0
+    outside = np.sqrt(np.maximum(qx, 0.0) ** 2 + np.maximum(qy, 0.0) ** 2 + np.maximum(qz, 0.0) ** 2)
+    inside = np.minimum(np.maximum(np.maximum(qx, qy), qz), 0.0)
     return outside - inside
 
 
@@ -121,21 +145,33 @@ def _inside_or_on(points: np.ndarray, params: np.ndarray, margin: float) -> np.n
     return np.max(np.abs(q) - np.array([L, W, H]) / 2.0, axis=1) < margin
 
 
-def _face_support_residuals(boxes_params: np.ndarray, tree: cKDTree, weight: float) -> np.ndarray:
+def _face_samples(params: np.ndarray, tree: cKDTree) -> tuple[np.ndarray, np.ndarray]:
+    """Face samples of one box (table frame) and the distance of each to the nearest data point.
+
+    Depends on this box only: the Jacobian reuses it for every box whose parameters did not move.
+    """
+    samples = _box_to_table(params, UNIT_FACE_SAMPLES)
+    dist, _ = tree.query(samples)
+    return samples, dist
+
+
+def _face_support_residuals(boxes_params: np.ndarray, tree: cKDTree, weight: float, face_data=None) -> np.ndarray:
     """One residual per face sample: weight * distance to the nearest data point.
 
     Samples that cannot be observed give 0 (least_squares needs a fixed-length residual vector):
     on the table (bottom of a resting box) or inside/on another box (faces where two boxes
     touch, the part of a lower box's top covered by a stacked box).
+
+    face_data: optional [_face_samples(box) for every box], when the caller already has them.
     """
+    if face_data is None:
+        face_data = [_face_samples(p, tree) for p in boxes_params]
     out = []
-    for kb, p in enumerate(boxes_params):
-        samples = _box_to_table(p, UNIT_FACE_SAMPLES)
+    for kb, (samples, dist) in enumerate(face_data):
         hidden = samples[:, 2] < FACE_HIDDEN_MARGIN
         for j, other in enumerate(boxes_params):
             if j != kb:
                 hidden |= _inside_or_on(samples, other, FACE_HIDDEN_MARGIN)
-        dist, _ = tree.query(samples)
         out.append(np.where(hidden, 0.0, weight * dist))
     return np.concatenate(out)
 
@@ -295,6 +331,7 @@ def _fit_boxes(
     colour_dist: np.ndarray | None = None,
     on_iteration=None,
     stage: str = "",
+    support_tree: cKDTree | None = None,
 ) -> tuple[list[Box], float]:
     """Run joint nonlinear least-squares on `boxes` in the table frame.
 
@@ -307,6 +344,14 @@ def _fit_boxes(
       - colour_dist (K, N): chromaticity distance of each point to each box colour; the point
                             takes the box minimising (d / GEOMETRY_SIGMA)^2 + (c / COLOUR_SIGMA)^2
                             and also returns its colour error, scaled to metres.
+
+    support_tree: cKDTree of the data points for the face-support term; built here if not given
+    (the final fit passes the tree of ALL the points, so a subsample does not weaken that term).
+
+    Speed: the cost is dominated by the distances from the N points to the K boxes. Perturbing one
+    parameter of box b changes only the distances to box b, so the Jacobian (finite differences,
+    same step as scipy's '2-point') recomputes one row of the (K, N) distance matrix per column
+    instead of all K: K times fewer distance evaluations than letting scipy do it.
     """
     k = len(boxes)
     x0 = _pack_boxes(boxes)
@@ -324,27 +369,29 @@ def _fit_boxes(
     x0 = np.clip(x0, lb + 1e-9, ub - 1e-9)
 
     pairs = [(i, j) for i in range(k) for j in range(i + 1, k)]
-    tree = cKDTree(points_table)  # nearest data point for the face-support term (built once per fit)
+    tree = support_tree if support_tree is not None else cKDTree(points_table)   # face-support term
+    px, py, pz = (np.ascontiguousarray(points_table[:, a]) for a in range(3))
     every_point = np.arange(len(points_table))
     colour_to_metres = GEOMETRY_SIGMA / COLOUR_SIGMA
+    colour_term = None                         # (K, N): constant during the fit, so computed once
+    if assignment is None and colour_dist is not None:
+        colour_term = (colour_dist / COLOUR_SIGMA) ** 2
 
-    def residuals(theta: np.ndarray) -> np.ndarray:
-        boxes_params = theta.reshape(k, 7)
-        dists = np.vstack([box_surface_distances(points_table, p) for p in boxes_params])
-        colour_res = []
+    def all_distances(boxes_params: np.ndarray) -> np.ndarray:
+        return np.vstack([_surface_distances_cols(px, py, pz, p)[None, :] for p in boxes_params])
+
+    def assemble(boxes_params: np.ndarray, dists: np.ndarray, face_data: list) -> np.ndarray:
+        """Residual vector from the box parameters, their (K, N) point distances and face samples."""
         if assignment is not None:
-            point_res = dists[assignment, every_point]
-        elif colour_dist is not None:
-            cost = (dists / GEOMETRY_SIGMA) ** 2 + (colour_dist / COLOUR_SIGMA) ** 2
-            best = np.argmin(cost, axis=0)
-            point_res = dists[best, every_point]
-            colour_res = [colour_to_metres * colour_dist[best, every_point]]
+            parts = [dists[assignment, every_point]]
+        elif colour_term is not None:
+            best = np.argmin((dists / GEOMETRY_SIGMA) ** 2 + colour_term, axis=0)
+            parts = [dists[best, every_point], colour_to_metres * colour_dist[best, every_point]]
         else:
-            point_res = np.min(dists, axis=0)
-        size_res = size_reg_xy * (boxes_params[:, 4] + boxes_params[:, 5])
-        parts = [point_res, *colour_res, size_res]
+            parts = [np.min(dists, axis=0)]
+        parts.append(size_reg_xy * (boxes_params[:, 4] + boxes_params[:, 5]))
         if FACE_SUPPORT_WEIGHT > 0.0:
-            parts.append(_face_support_residuals(boxes_params, tree, FACE_SUPPORT_WEIGHT))
+            parts.append(_face_support_residuals(boxes_params, tree, FACE_SUPPORT_WEIGHT, face_data))
         if pairs and overlap_weight > 0.0:
             parts.append(np.array(
                 [overlap_weight * _box_overlap_depth(boxes_params[i], boxes_params[j]) for i, j in pairs],
@@ -352,8 +399,43 @@ def _fit_boxes(
             ))
         return np.concatenate(parts)
 
-    # Called once per accepted iteration, not per objective call: with finite differences the
-    # objective is also called 7K times per Jacobian with tiny parameter nudges, not worth drawing.
+    last = {}                                  # distances and residuals at the last evaluated theta
+
+    def residuals(theta: np.ndarray) -> np.ndarray:
+        boxes_params = theta.reshape(k, 7)
+        dists = all_distances(boxes_params)
+        face_data = [_face_samples(p, tree) for p in boxes_params]
+        r = assemble(boxes_params, dists, face_data)
+        last.update(theta=theta.copy(), dists=dists, face=face_data, r=r)
+        return r
+
+    def jacobian(theta: np.ndarray) -> np.ndarray:
+        boxes_params = theta.reshape(k, 7)
+        if "theta" in last and np.array_equal(last["theta"], theta):   # least_squares just evaluated here
+            dists, face_data, base = last["dists"], list(last["face"]), last["r"]
+        else:
+            dists = all_distances(boxes_params)
+            face_data = [_face_samples(p, tree) for p in boxes_params]
+            base = assemble(boxes_params, dists, face_data)
+        jac = np.empty((base.size, 7 * k))
+        for b in range(k):
+            saved, saved_face = dists[b].copy(), face_data[b]
+            for j in range(7):
+                i = 7 * b + j
+                h = FD_REL_STEP * max(1.0, abs(theta[i]))
+                if theta[i] + h > ub[i]:       # stay inside the bounds, like scipy does
+                    h = -h
+                perturbed = boxes_params.copy()
+                perturbed[b, j] += h
+                h = perturbed[b, j] - boxes_params[b, j]          # the step actually taken
+                dists[b] = _surface_distances_cols(px, py, pz, perturbed[b])
+                face_data[b] = _face_samples(perturbed[b], tree)
+                jac[:, i] = (assemble(perturbed, dists, face_data) - base) / h
+            dists[b], face_data[b] = saved, saved_face
+        return jac
+
+    # Called once per accepted iteration, not per objective call: the Jacobian also evaluates the
+    # objective 7K times with tiny parameter nudges, not worth drawing.
     # (scipy passes the OptimizeResult because the argument is named intermediate_result.)
     def callback(intermediate_result):
         on_iteration(intermediate_result.x.reshape(k, 7), float(intermediate_result.cost), stage)
@@ -365,21 +447,74 @@ def _fit_boxes(
     res = least_squares(
         residuals,
         x0,
+        jac=jacobian,
         bounds=(lb, ub),
         loss="soft_l1",
         f_scale=f_scale,
+        ftol=FTOL,
+        xtol=XTOL,
         max_nfev=max_nfev,
         callback=callback if on_iteration is not None else None,
     )
     return _unpack_boxes(res.x, k), float(res.cost)
 
 
-def _propose_split_candidates(points_table: np.ndarray, boxes: list[Box]) -> list[list[Box]]:
+def _final_fit(
+    points_table: np.ndarray,
+    boxes: list[Box],
+    f_scale: float,
+    size_reg_xy: float,
+    overlap_weight: float,
+    assignment: np.ndarray | None = None,
+    colour_dist: np.ndarray | None = None,
+    on_iteration=None,
+    label: str = "final fit",
+) -> list[Box]:
+    """The last fit, on all the points of the objects.
+
+    With more than FINAL_MAX_POINTS points it first fits a random subsample, then polishes with
+    POLISH_NFEV iterations on all the points. The polish is needed: the face-support and size
+    terms do not depend on N, so with 5x fewer points they weigh 5x more against the point terms
+    and the optimum moves ~0.5 mm (measured on a synthetic scene; without the polish the error
+    vs the true boxes went from 0.09 to 0.48 mm). Two polish iterations bring it back.
+    The face-support term always uses the tree of all the points.
+    """
+    n = len(points_table)
+    tree = cKDTree(points_table)
+    if not FINAL_MAX_POINTS or n <= FINAL_MAX_POINTS:
+        fitted, _ = _fit_boxes(points_table, boxes, f_scale, size_reg_xy, overlap_weight,
+                               assignment=assignment, colour_dist=colour_dist,
+                               on_iteration=on_iteration, stage=label, support_tree=tree)
+        return fitted
+
+    keep = np.sort(np.random.default_rng(0).choice(n, FINAL_MAX_POINTS, replace=False))
+    fitted, _ = _fit_boxes(points_table[keep], boxes, f_scale, size_reg_xy, overlap_weight,
+                           assignment=None if assignment is None else assignment[keep],
+                           colour_dist=None if colour_dist is None else colour_dist[:, keep],
+                           on_iteration=on_iteration, stage=f"{label} ({FINAL_MAX_POINTS} points)",
+                           support_tree=tree)
+    if POLISH_NFEV > 0:
+        fitted, _ = _fit_boxes(points_table, fitted, f_scale, size_reg_xy, overlap_weight, max_nfev=POLISH_NFEV,
+                               assignment=assignment, colour_dist=colour_dist,
+                               on_iteration=on_iteration, stage=f"{label} (polish, all points)",
+                               support_tree=tree)
+    return fitted
+
+
+def _propose_split_candidates(
+    points_table: np.ndarray,
+    boxes: list[Box],
+    colour_dist: np.ndarray | None = None,
+) -> list[list[Box]]:
     """Build up to 3 candidate (m + 1)-box initializations from the current m-box fit."""
     bp = _pack_boxes(boxes).reshape(len(boxes), 7)
     dists = np.vstack([box_surface_distances(points_table, p) for p in bp])
-    min_d = np.min(dists, axis=0)
-    owner = np.argmin(dists, axis=0)
+    if colour_dist is not None:
+        owner = np.argmin((dists / GEOMETRY_SIGMA) ** 2 + (colour_dist / COLOUR_SIGMA) ** 2, axis=0)
+        min_d = dists[owner, np.arange(len(points_table))]
+    else:
+        min_d = np.min(dists, axis=0)
+        owner = np.argmin(dists, axis=0)
 
     candidates: list[list[Box]] = []
 
@@ -393,11 +528,11 @@ def _propose_split_candidates(points_table: np.ndarray, boxes: list[Box]) -> lis
         valid = labels >= 0
         if valid.any():
             vals, counts = np.unique(labels[valid], return_counts=True)
-            cluster_pts = res_pts[labels == vals[np.argmax(counts)]]
+            sel = labels == vals[np.argmax(counts)]
+            cluster_pts = res_pts[sel]
             if len(cluster_pts) >= MIN_CLUSTER_PTS:
                 candidates.append(list(boxes) + [_fit_box_to_points(cluster_pts)])
-                c_dists = np.vstack([box_surface_distances(cluster_pts, p) for p in bp])
-                c_owner = int(np.bincount(np.argmin(c_dists, axis=0), minlength=len(boxes)).argmax())
+                c_owner = int(np.bincount(owner[high_mask][sel], minlength=len(boxes)).argmax())
                 carved = _carve_box_for_cluster(boxes[c_owner], cluster_pts, points_table[owner == c_owner])
                 if carved is not None:
                     trimmed, b_new = carved
@@ -410,7 +545,7 @@ def _propose_split_candidates(points_table: np.ndarray, boxes: list[Box]) -> lis
                     candidates.append(others + [b_low, b_high])
 
     # Candidates 3 & 4: bisect the box with highest residual energy (or largest volume)
-    # along its longest horizontal axis AND along z (for flush stacked boxes).
+    # along its longest horizontal axis AND along z (for flush aligned boxes).
     err_per_box = [float(np.sum(np.minimum(min_d[owner == i], 0.05) ** 2)) for i in range(len(boxes))]
     if max(err_per_box) > 1e-3:
         target = int(np.argmax(err_per_box))
@@ -466,42 +601,46 @@ def optimize_boxes(
     if association == "fixed":
         if assignment is None or len(boxes) != target_boxes:
             raise ValueError("association='fixed' needs one initial box per colour group and their assignment")
-        fitted_boxes, _ = _fit_boxes(points_table, boxes, f_scale, size_reg_xy, overlap_weight,
-                                     assignment=np.asarray(assignment), on_iteration=on_iteration,
-                                     stage="final fit (fixed colour association)")
-        return fitted_boxes
+        return _final_fit(points_table, boxes, f_scale, size_reg_xy, overlap_weight,
+                          assignment=np.asarray(assignment), on_iteration=on_iteration,
+                          label="final fit (fixed colour association)")
 
     if len(boxes) == 0:
         boxes = [_fit_box_to_points(points_table)]
+    use_colour = association == "colour" and point_colours is not None
 
     if len(boxes) < target_boxes:
         rng = np.random.default_rng(0)
         if len(points_table) > SEARCH_MAX_POINTS:
-            pts_search = points_table[rng.choice(len(points_table), SEARCH_MAX_POINTS, replace=False)]
+            keep = rng.choice(len(points_table), SEARCH_MAX_POINTS, replace=False)
+            pts_search = points_table[keep]
+            cols_search = np.asarray(point_colours)[keep] if use_colour else None
         else:
             pts_search = points_table
+            cols_search = np.asarray(point_colours) if use_colour else None
 
+        search_colour_dist = _colour_distances(pts_search, cols_search, boxes) if use_colour else None
         boxes, _ = _fit_boxes(pts_search, boxes, f_scale, size_reg_xy, overlap_weight, max_nfev=SEARCH_MAX_NFEV,
-                              on_iteration=on_iteration, stage=f"search: fit {len(boxes)} box(es)")
+                              colour_dist=search_colour_dist, on_iteration=on_iteration,
+                              stage=f"search: fit {len(boxes)} box(es)")
         while len(boxes) < target_boxes:
-            candidates = _propose_split_candidates(pts_search, boxes)
+            search_colour_dist = _colour_distances(pts_search, cols_search, boxes) if use_colour else None
+            candidates = _propose_split_candidates(pts_search, boxes, colour_dist=search_colour_dist)
             best_boxes, best_cost = None, np.inf
             for c, cand in enumerate(candidates):
+                cand_colour_dist = _colour_distances(pts_search, cols_search, cand) if use_colour else None
                 fitted, cost = _fit_boxes(
                     pts_search, cand, f_scale, size_reg_xy, overlap_weight, max_nfev=SEARCH_MAX_NFEV,
-                    on_iteration=on_iteration,
+                    colour_dist=cand_colour_dist, on_iteration=on_iteration,
                     stage=f"search: {len(cand)} boxes, candidate {c + 1}/{len(candidates)}",
                 )
                 if cost < best_cost:
                     best_cost, best_boxes = cost, fitted
             boxes = best_boxes
 
-    colour_dist = None
-    if association == "colour" and point_colours is not None:
-        colour_dist = _colour_distances(points_table, point_colours, boxes)
-    fitted_boxes, _ = _fit_boxes(points_table, boxes, f_scale, size_reg_xy, overlap_weight,
-                                 colour_dist=colour_dist, on_iteration=on_iteration, stage="final fit")
-    return fitted_boxes
+    colour_dist = _colour_distances(points_table, point_colours, boxes) if use_colour else None
+    return _final_fit(points_table, boxes, f_scale, size_reg_xy, overlap_weight,
+                      colour_dist=colour_dist, on_iteration=on_iteration)
 
 
 def _colour_distances(points_table: np.ndarray, point_colours: np.ndarray, boxes: list[Box]) -> np.ndarray:

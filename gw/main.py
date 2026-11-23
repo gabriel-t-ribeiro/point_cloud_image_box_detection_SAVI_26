@@ -6,7 +6,7 @@ Usage (from inside gw/):
     ./main.py --scene scenes/level_2 --num_boxes 3 --show            # open the 3D windows
     ./main.py --scene scenes/level_4 --num_boxes 3 --show_optimization   # only the boxes moving in the fit
     ./main.py --scene scenes/level_1 --num_boxes 1 --bbox open3d     # base method as in the assignment (Open3D OBB)
-    ./main.py --scene scenes/level_1 --num_boxes 1 --registration custom   # Dinis's RANSAC
+    ./main.py --scene scenes/level_4 --num_boxes 3 --no_compare      # skip the level 4 comparison fits (faster)
 
 Steps:
     Part 1  registration.py   align all cameras with camera 000, aggregate the clouds
@@ -26,6 +26,7 @@ import time
 
 import numpy as np
 import open3d as o3d
+from alive_progress import alive_bar
 
 import bounding_box
 import evaluation
@@ -44,13 +45,14 @@ def main():
     parser.add_argument("--num_boxes", type=int, required=True, help="number of boxes in the scene")
     parser.add_argument("--no_photometric", action="store_true",
                         help="skip the photometric correction (gain and bias of each image vs image 000)")
-    parser.add_argument("--registration", choices=["open3d", "custom"], default="open3d",
-                        help="RANSAC used for the initial estimate (custom = Dinis's version)")
     parser.add_argument("--output", default=None, help="result.json path (default: <scene>/result.json)")
     parser.add_argument("--bbox", choices=["planes", "open3d", "open3d_minimal"], default="planes",
                         help="base method shown in Part 3: planes = ours (default); open3d / open3d_minimal = "
                              "the assignment's get_oriented_bounding_box() / get_minimal_oriented_bounding_box(). "
                              "The optimization always starts from 'planes'.")
+    parser.add_argument("--no_compare", action="store_true",
+                        help="skip the two extra fits of the level 4 comparison (fixed association, geometry only); "
+                             "they are only for measuring and roughly double the time of Part 3")
     parser.add_argument("--show", action="store_true", help="show the intermediate results in 3D windows")
     parser.add_argument("--show_optimization", action="store_true",
                         help="only show the boxes moving during the optimization (also on with --show)")
@@ -64,22 +66,40 @@ def main():
     # -------------------------------------------------------------------------
     # Part 1 - Registration
     # -------------------------------------------------------------------------
-    print("Part 1 - registration")
-    names, clouds = registration.load_scene_clouds(args.scene)
-    transforms = registration.register_scene(clouds, names, method=args.registration)
+    # Steps of the bar: load, one per camera in register_scene (chain + refinement passes),
+    # photometric correction, aggregation.
+    n_clouds = len(registration.scene_cloud_names(args.scene))
+    steps = 1 + registration.registration_steps(n_clouds) + (0 if args.no_photometric else 1) + 1
+    with part_bar("Part 1 - registration", steps) as bar:
+        bar.text("loading point clouds")
+        names, clouds = registration.load_scene_clouds(args.scene)
+        bar()
+
+        bar.text("RANSAC + ICP")
+        transforms = registration.register_scene(clouds, names, progress=bar)
+
+        # Extra - photometric correction: every image to the colours of image 000 (needs the poses, so
+        # after the registration; before the aggregation, so Parts 2 and 3 use the corrected colours).
+        # Harmless without exposure changes: it then estimates s ~ 1, b ~ 0.
+        if not args.no_photometric:
+            bar.text("photometric correction")
+            exposure_s, exposure_b = photometry.estimate_exposure(clouds, transforms)
+            clouds = photometry.correct_colours(clouds, exposure_s, exposure_b)
+            bar()
+
+        bar.text("aggregating the clouds")
+        aggregated = registration.aggregate(clouds, transforms).voxel_down_sample(AGGREGATE_VOXEL)
+        bar()
 
     # Extra - photometric correction: every image to the colours of image 000 (needs the poses, so
     # after the registration; before the aggregation, so Parts 2 and 3 use the corrected colours).
     # Harmless without exposure changes: it then estimates s ~ 1, b ~ 0.
     if not args.no_photometric:
-        exposure_s, exposure_b = photometry.estimate_exposure(clouds, transforms)
-        clouds = photometry.correct_colours(clouds, exposure_s, exposure_b)
         evaluation.print_photometry(names, exposure_s, exposure_b, ground_truth)
-
-    aggregated = registration.aggregate(clouds, transforms).voxel_down_sample(AGGREGATE_VOXEL)
     print(f"  aggregated cloud: {len(aggregated.points)} points ({time.time() - start:.0f} s)")
 
     if ground_truth:
+        # Evaluate only the segmentation: same steps on the cloud aggregated with the TRUE transforms
         evaluation.print_registration_errors(names, transforms, ground_truth)
     if args.show:
         show_registration(clouds, transforms, names, ground_truth)
@@ -87,9 +107,25 @@ def main():
     # -------------------------------------------------------------------------
     # Part 2 - Segmentation
     # -------------------------------------------------------------------------
-    print("\nPart 2 - segmentation")
-    seg = segmentation.segment_objects(aggregated)
-    if len(seg.object_indices) > args.num_boxes:
+    with part_bar("Part 2 - segmentation", 2 if ground_truth else 1) as bar:
+        bar.text("table + objects")
+        seg = segmentation.segment_objects(aggregated)
+        bar()
+
+        if ground_truth:
+            # Evaluate only the segmentation: same steps on the cloud aggregated with the TRUE transforms
+            bar.text("segmentation on the true poses (evaluation only)")
+            true_transforms = evaluation.true_camera_transforms(ground_truth, names)
+            true_aggregated = registration.aggregate(clouds, true_transforms).voxel_down_sample(AGGREGATE_VOXEL)
+            print("  same segmentation on the TRUE poses (evaluation only):")
+            true_seg = segmentation.segment_objects(true_aggregated)
+            bar()
+
+    if not seg.object_indices:
+        print(f"  WARNING: no objects found above the table (table found: {seg.table_size[0]:.2f} x "
+              f"{seg.table_size[1]:.2f} m). The table plane/frame is probably wrong: run with --show to see it, "
+              f"and compare with the segmentation on the true poses above.")
+    elif len(seg.object_indices) > args.num_boxes:
         print(f"  keeping the {args.num_boxes} biggest of {len(seg.object_indices)} objects")
         seg.object_indices = seg.object_indices[:args.num_boxes]
     elif len(seg.object_indices) < args.num_boxes:
@@ -97,42 +133,20 @@ def main():
               f"(boxes touching each other form one cluster: level 3)")
 
     if ground_truth:
-        # Evaluate only the segmentation: same steps on the cloud aggregated with the TRUE transforms
-        true_transforms = evaluation.true_camera_transforms(ground_truth, names)
-        true_aggregated = registration.aggregate(clouds, true_transforms).voxel_down_sample(AGGREGATE_VOXEL)
-        true_seg = segmentation.segment_objects(true_aggregated, verbose=False)
         evaluation.print_segmentation_errors(np.asarray(true_aggregated.points), true_seg.object_indices,
                                              ground_truth)
     if args.show:
         show_segmentation(aggregated, seg)
 
     # -------------------------------------------------------------------------
-    # Part 3 - Boxes (base method: bounding box)
+    # Part 3 - Boxes: base method (bounding box) + main method (nonlinear least squares)
     # -------------------------------------------------------------------------
     # boxes = our plane-based box: the initial estimate of the optimization, whatever --bbox is.
     # baseline = the bounding box shown as the base method (--bbox: ours, or Open3D's as in the assignment).
-    print(f"\nPart 3 - boxes (bounding box: {args.bbox})")
-    obj_clouds = bounding_box.object_clouds(aggregated, seg)
-    boxes = [bounding_box.bounding_box(c, seg.T_camera0_table) for c in obj_clouds]
-    if args.bbox == "planes":
-        baseline = boxes
-    else:
-        baseline = [bounding_box.open3d_bounding_box(c, seg.T_camera0_table, minimal=args.bbox == "open3d_minimal")
-                    for c in obj_clouds]
-    for box in baseline:
-        print(f"  {box}")
-    bbox_result_boxes = bounding_box.boxes_to_result(baseline, seg.T_camera0_table)
-
-    if ground_truth:
-        evaluation.print_box_errors(bbox_result_boxes, ground_truth, seg.T_camera0_table, "Bounding Box Errors")
-
-    # -------------------------------------------------------------------------
-    # Part 3 - Boxes (main method: nonlinear least-squares optimization)
-    # -------------------------------------------------------------------------
     # Main result: colour in the objective (level 4, approach 3). Each point goes to the box that best
     # explains its position AND its colour; with a single colour it is the same as the geometric fit.
     # The points with no clear colour (seams between boxes) are used too: geometry still places them.
-    print("\nPart 3 - boxes (optimization, geometry + colour)")
+    obj_clouds = bounding_box.object_clouds(aggregated, seg)
     obj_points = np.vstack([np.asarray(c.points) for c in obj_clouds]) if obj_clouds else np.empty((0, 3))
     obj_colours = np.vstack([np.asarray(c.colors) for c in obj_clouds]) if obj_clouds else np.empty((0, 3))
     all_points = np.vstack([obj_points, np.asarray(aggregated.points)[seg.no_colour_indices]])
@@ -142,30 +156,62 @@ def main():
         viewer = OptimizationViewer(all_points, all_colours, seg.T_camera0_table, ground_truth,
                                     plot_path=os.path.join(os.path.dirname(os.path.abspath(output)),
                                                            "optimization_cost.png"))
-    opt_boxes = optimization.optimize_boxes(all_points, boxes, seg.T_camera0_table, num_boxes=args.num_boxes,
-                                            association="colour", point_colours=all_colours, on_iteration=viewer)
+
+    # No fixed total: the number of least_squares iterations is not known in advance, so the bar
+    # counts them (one tick per accepted iteration of every fit, see make_tick).
+    compare = bool(ground_truth) and seg.colour_split and not args.no_compare
+    fixed_boxes = geo_boxes = None
+    with part_bar("Part 3 - boxes", unit=" it") as bar:
+        bar.text("bounding box")
+        boxes = [bounding_box.bounding_box(c, seg.T_camera0_table) for c in obj_clouds]
+        if args.bbox == "planes":
+            baseline = boxes
+        else:
+            baseline = [bounding_box.open3d_bounding_box(c, seg.T_camera0_table, minimal=args.bbox == "open3d_minimal")
+                        for c in obj_clouds]
+        bbox_result_boxes = bounding_box.boxes_to_result(baseline, seg.T_camera0_table)
+
+        opt_boxes = optimization.optimize_boxes(all_points, boxes, seg.T_camera0_table, num_boxes=args.num_boxes,
+                                                association="colour", point_colours=all_colours,
+                                                on_iteration=make_tick(bar, viewer))
+        result_boxes = bounding_box.boxes_to_result(opt_boxes, seg.T_camera0_table)
+
+        # Level 4 comparison (only when some cluster was split by colour):
+        #   approach 1 = the bounding box above (one per colour group)
+        #   approach 2 = separate by colour, then fit: each point stays with its colour group's box
+        #   geometric  = same fit without colour (each point goes to the closest box)
+        if compare:
+            tick = make_tick(bar)
+            bar.text("level 4 comparison")
+            if len(obj_clouds) == args.num_boxes:
+                assignment = np.concatenate([np.full(len(c.points), j) for j, c in enumerate(obj_clouds)])
+                fixed_boxes = optimization.optimize_boxes(obj_points, boxes, seg.T_camera0_table,
+                                                          num_boxes=args.num_boxes, association="fixed",
+                                                          assignment=assignment, on_iteration=tick)
+            geo_boxes = optimization.optimize_boxes(all_points, boxes, seg.T_camera0_table,
+                                                    num_boxes=args.num_boxes, on_iteration=tick)
+
+    # The window of the viewer blocks until it is closed: after the bar, so the bar is finished.
     if viewer:
         viewer.close()
+
+    print(f"\nPart 3 - boxes (bounding box: {args.bbox})")
+    for box in baseline:
+        print(f"  {box}")
+    if ground_truth:
+        evaluation.print_box_errors(bbox_result_boxes, ground_truth, seg.T_camera0_table, "Bounding Box Errors")
+
+    print("\nPart 3 - boxes (optimization, geometry + colour)")
     for box in opt_boxes:
         print(f"  {box}")
-    result_boxes = bounding_box.boxes_to_result(opt_boxes, seg.T_camera0_table)
-
     if ground_truth:
         evaluation.print_box_errors(result_boxes, ground_truth, seg.T_camera0_table, "Optimization Errors")
 
-    # Level 4 comparison (only when some cluster was split by colour):
-    #   approach 1 = the bounding box above (one per colour group)
-    #   approach 2 = separate by colour, then fit: each point stays with its colour group's box
-    #   geometric  = same fit without colour (each point goes to the closest box)
-    if ground_truth and seg.colour_split:
+    if compare:
         print("\nPart 3 - level 4 comparison")
-        if len(obj_clouds) == args.num_boxes:
-            assignment = np.concatenate([np.full(len(c.points), j) for j, c in enumerate(obj_clouds)])
-            fixed_boxes = optimization.optimize_boxes(obj_points, boxes, seg.T_camera0_table, num_boxes=args.num_boxes,
-                                                      association="fixed", assignment=assignment)
+        if fixed_boxes is not None:
             evaluation.print_box_errors(bounding_box.boxes_to_result(fixed_boxes, seg.T_camera0_table), ground_truth,
                                         seg.T_camera0_table, "Separate by colour, then fit (fixed association)")
-        geo_boxes = optimization.optimize_boxes(all_points, boxes, seg.T_camera0_table, num_boxes=args.num_boxes)
         evaluation.print_box_errors(bounding_box.boxes_to_result(geo_boxes, seg.T_camera0_table), ground_truth,
                                     seg.T_camera0_table, "Geometry only (no colour in the objective)")
     if args.show:
@@ -181,6 +227,30 @@ def main():
     with open(output, "w") as f:
         json.dump(result, f, indent=2)
     print(f"\nWrote {output} ({time.time() - start:.0f} s in total)")
+
+
+# -----------------------------------------------------------------------------
+# Progress bars
+# -----------------------------------------------------------------------------
+def part_bar(title, total=None, unit=""):
+    """The progress bar of one part: same look for all (spinner 'dots').
+
+    total=None -> no known end (spinner + counter). print() output appears above the bar.
+    Use as `with part_bar(...) as bar:`; bar() advances by one, bar.text("...") sets the message.
+    """
+    return alive_bar(total, title=title, title_length=24, spinner="dots_waves", unit=unit, enrich_print=False,
+                     force_tty=True)   # without it, a console that is not a real terminal only gets the final line
+
+
+def make_tick(bar, viewer=None):
+    """on_iteration callback of optimize_boxes: advances the bar and (optionally) feeds the 3D viewer."""
+    def tick(boxes_params, cost, stage):
+        bar.text(f"{stage} | cost {cost:.5f}")
+        if not stage.endswith("(start)"):      # the "(start)" call is the state before the first iteration
+            bar()
+        if viewer is not None:
+            viewer(boxes_params, cost, stage)
+    return tick
 
 
 # -----------------------------------------------------------------------------
@@ -299,7 +369,6 @@ class OptimizationViewer:
         self.vis.update_renderer()
         self.iterations += 1
         self.history.append((self.iterations, cost, stage.replace(" (start)", "")))
-        print(f"\r  {stage:45s} cost {cost:.6f}  (frame {self.iterations})", end="", flush=True)
         time.sleep(self.pause)
 
     def close(self):
@@ -330,7 +399,7 @@ class OptimizationViewer:
         labelled = set()
         for stage, frames, costs in fits:
             final = stage.startswith("final")
-            label = ("final fit (all points)" if final else
+            label = ("final fit" if final else
                      f"split search fits ({optimization.SEARCH_MAX_POINTS} points)")
             ax.plot(frames, costs, "-o", ms=2.5, lw=2 if final else 1,
                     color="tab:blue" if final else "0.6", label=None if label in labelled else label)

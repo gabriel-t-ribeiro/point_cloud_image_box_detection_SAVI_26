@@ -95,18 +95,34 @@ def bounding_box(object_cloud, T_camera0_table):
     n = point_normals(p)
 
     # Top plane: points with a vertical normal, consensus height
-    horizontal = (np.abs(n[:, 2]) > 0.95) & (p[:, 2] > 0.02)
-    z0 = top_plane(p[horizontal, 2])
-    top = np.median(p[horizontal & (np.abs(p[:, 2] - z0) < 0.004), 2])
     bottom = max(0.0, np.percentile(p[:, 2], PERCENTILE))
     if bottom < 0.02:
         bottom = 0.0
 
+    # Top plane: points with a vertical normal, consensus height
+    horizontal = (np.abs(n[:, 2]) > 0.95) & (p[:, 2] > 0.02)
+    if np.any(horizontal):
+        z0 = top_plane(p[horizontal, 2])
+        top = np.median(p[horizontal & (np.abs(p[:, 2] - z0) < 0.004), 2])
+    else:
+        top = max(bottom + 1e-3, float(np.percentile(p[:, 2], 100.0 - PERCENTILE)))
+
     # Side walls: points with a horizontal normal, away from the top and bottom edges
     wall = (np.abs(n[:, 2]) < 0.3) & (p[:, 2] > bottom + 0.01) & (p[:, 2] < top - 0.01)
-    q = p[wall, :2]
-    nxy = n[wall, :2] / np.linalg.norm(n[wall, :2], axis=1, keepdims=True)
-    yaw = wall_yaw(nxy)
+    if np.any(wall):
+        q = p[wall, :2]
+        norms = np.linalg.norm(n[wall, :2], axis=1, keepdims=True)
+        valid = norms[:, 0] > 1e-6
+        q, nxy = q[valid], n[wall, :2][valid] / norms[valid]
+    else:
+        q = np.empty((0, 2))
+
+    if len(q) > 0:
+        yaw = wall_yaw(nxy)
+    else:
+        q = p[:, :2]
+        nxy = np.zeros_like(q)
+        yaw = 0.0
 
     c, s = np.cos(yaw), np.sin(yaw)
     M = np.array([[c, -s], [s, c]])               # columns: u (length axis), v (width axis)
