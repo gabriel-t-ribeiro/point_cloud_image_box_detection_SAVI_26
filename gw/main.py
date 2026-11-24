@@ -7,6 +7,7 @@ Usage (from inside gw/):
     ./main.py --scene scenes/level_4 --num_boxes 3 --show_optimization   # only the boxes moving in the fit
     ./main.py --scene scenes/level_1 --num_boxes 1 --bbox open3d     # base method as in the assignment (Open3D OBB)
     ./main.py --scene scenes/level_4 --num_boxes 3 --no_compare      # skip the level 4 comparison fits (faster)
+    ./main.py --scene scenes/level_3                                 # no --num_boxes: the number of boxes is decided by the data
 
 Steps:
     Part 1  registration.py   align all cameras with camera 000, aggregate the clouds
@@ -14,6 +15,7 @@ Steps:
     Part 2  segmentation.py   table plane, table frame, objects above the table (split by colour if needed)
     Part 3  bounding_box.py   base method: z-up bounding box per object
             optimization.py   main method: nonlinear least-squares box fitting (geometry + colour)
+            evidence.py       faces (tops, walls) that the boxes do not explain: decides if there is another box
     evaluation.py compares with ground_truth.json when the scene has it.
 Writes result.json (default: inside the scene folder).
 See the README.md at the top of the repository for the full tutorial.
@@ -42,7 +44,11 @@ def main():
     # description=__doc__ makes --help also show the examples and steps above
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--scene", required=True, help="scene folder (point_clouds/, intrinsics.json, ...)")
-    parser.add_argument("--num_boxes", type=int, required=True, help="number of boxes in the scene")
+    parser.add_argument("--num_boxes", type=int, default=None,
+                        help="number of boxes in the scene (optional). If given it is trusted, and the program "
+                             "warns when the data disagree with it. If not, the number is decided by the data: "
+                             f"a cluster gets another box only where tops or walls are not explained, up to "
+                             f"{optimization.MAX_BOXES} boxes")
     parser.add_argument("--no_photometric", action="store_true",
                         help="skip the photometric correction (gain and bias of each image vs image 000)")
     parser.add_argument("--output", default=None, help="result.json path (default: <scene>/result.json)")
@@ -125,10 +131,11 @@ def main():
         print(f"  WARNING: no objects found above the table (table found: {seg.table_size[0]:.2f} x "
               f"{seg.table_size[1]:.2f} m). The table plane/frame is probably wrong: run with --show to see it, "
               f"and compare with the segmentation on the true poses above.")
-    elif len(seg.object_indices) > args.num_boxes:
-        print(f"  keeping the {args.num_boxes} biggest of {len(seg.object_indices)} objects")
-        seg.object_indices = seg.object_indices[:args.num_boxes]
-    elif len(seg.object_indices) < args.num_boxes:
+    elif len(seg.object_indices) > (args.num_boxes or optimization.MAX_BOXES):
+        keep = args.num_boxes or optimization.MAX_BOXES
+        print(f"  keeping the {keep} biggest of {len(seg.object_indices)} objects")
+        seg.object_indices = seg.object_indices[:keep]
+    elif args.num_boxes is not None and len(seg.object_indices) < args.num_boxes:
         print(f"  WARNING: found {len(seg.object_indices)} objects but there are {args.num_boxes} boxes "
               f"(boxes touching each other form one cluster: level 3)")
 
@@ -188,13 +195,15 @@ def main():
         if compare:
             tick = make_tick(bar)
             bar.text("level 4 comparison")
-            if len(obj_clouds) == args.num_boxes:
+            # the same number of boxes as the main result (found by the data if --num_boxes was not given)
+            n_boxes = len(opt_boxes)
+            if len(obj_clouds) == n_boxes:
                 assignment = np.concatenate([np.full(len(c.points), j) for j, c in enumerate(obj_clouds)])
                 fixed_boxes = optimization.optimize_boxes(obj_points, boxes, seg.T_camera0_table,
-                                                          num_boxes=args.num_boxes, association="fixed",
+                                                          num_boxes=n_boxes, association="fixed",
                                                           assignment=assignment, on_iteration=tick)
             geo_boxes = optimization.optimize_boxes(all_points, boxes, seg.T_camera0_table,
-                                                    num_boxes=args.num_boxes, on_iteration=tick)
+                                                    num_boxes=n_boxes, on_iteration=tick, verbose=False)
 
     # The window of the viewer blocks until it is closed: after the bar, so the bar is finished.
     if viewer:

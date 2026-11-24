@@ -18,9 +18,10 @@ On every residual evaluation:
      three thin horizontal slabs covering the whole footprint won over three
      side-by-side boxes).
 
-When segmentation merges touching boxes into fewer clusters than `num_boxes`
-(Level 3), `optimize_boxes` grows the box set one box at a time by trying up to
-five geometric split candidates and keeping the one with the lowest objective.
+How many boxes there are can be given (`num_boxes`) or decided by the data (evidence.py:
+top faces and walls that the boxes do not explain). When segmentation merges touching boxes into
+fewer clusters than boxes (Level 3), `optimize_boxes` grows the box set one box at a time by trying
+up to six split candidates and keeping the one with the lowest objective.
 If the caller passes `groups` (the points of each segmented cluster, e.g. the colour
 clusters of Level 4), all of this is done PER CLUSTER (see `_fit_by_group`): a cluster that
 is already a single box is fitted once, on its own points, and is never touched again by
@@ -43,6 +44,7 @@ from scipy.optimize import least_squares
 from scipy.spatial import cKDTree
 
 from bounding_box import Box
+from evidence import Faces
 from segmentation import chromaticity, to_frame, COLOUR_MIN_BRIGHTNESS
 
 F_SCALE = 0.01            # soft_l1 transition scale (m): errors > 1 cm are treated robustly
@@ -69,14 +71,22 @@ RESIDUAL_THRESH = 0.015       # point distance (m) above which a point is consid
 RESIDUAL_DBSCAN_EPS = 0.03    # DBSCAN radius (m) to group unexplained points
 RESIDUAL_DBSCAN_MIN_PTS = 20  # minimum points for an unexplained cluster
 MIN_CLUSTER_PTS = 30          # minimum points needed to fit a seed box
+
+# Number of boxes decided by the data (when --num_boxes is not given). See _fit_by_group and evidence.py
+MAX_BOXES = 8                 # never more boxes than this (also the cap of the number of clusters kept)
+ACCEPT_COST_DROP = 0.3        # a split is kept only if it lowers the cost of the cluster by more than this fraction
+ACCEPT_MIN_SIDE = 0.03        # ... and no box of the split has a side smaller than this (m)
+ACCEPT_MIN_POINTS = 100       # ... and every box of the split owns at least this many points
+TIE_TOLERANCE = 0.02          # candidates whose cost is within this fraction of the best are a tie ...
+                              # ... and the tie goes to the one with fewer stacked boxes (see _choose)
 SEARCH_MAX_POINTS = 12000     # subsample size during candidate search for speed
 SEARCH_MAX_NFEV = 60          # cap least_squares evaluations per candidate during search
 
 # Speed (see _fit_boxes). None of these change the objective, only how it is minimised.
 FINAL_MAX_POINTS = 60000      # the final fit uses a random subsample of this many points (0 = all of them) ...
 POLISH_NFEV = 3               # ... followed by a short polish on ALL the points (0 = no polish; 1 is not enough)
-FTOL = 1e-4                   # least_squares stops when the cost improves by less than FTOL (relative); default 1e-8
-XTOL = 1e-4                   # ... or when the parameters move by less than XTOL (relative); default 1e-8
+FTOL = 1e-6                   # least_squares stops when the cost improves by less than FTOL (relative); default 1e-8
+XTOL = 1e-6                   # ... or when the parameters move by less than XTOL (relative); default 1e-8
 FD_REL_STEP = np.sqrt(np.finfo(float).eps)   # finite-difference step of the Jacobian (same as scipy's)
 
 
@@ -522,36 +532,51 @@ def _fit_by_group(
     points_table: np.ndarray,
     boxes: list[Box],
     groups: list[np.ndarray],
-    target_boxes: int,
+    target_boxes: int | None,
     f_scale: float,
     size_reg_xy: float,
     overlap_weight: float,
     on_iteration=None,
+    notes: list | None = None,
 ) -> list[Box]:
     """Fit the boxes cluster by cluster. Returns the boxes (one list, group order), ready for the joint fit.
 
     groups[g] are the indices (into points_table) of cluster g, and boxes[g] is its initial box.
     This is what the colour segmentation already knows: the points of a cluster belong to the boxes
-    of that cluster and to no other. So:
-
-      1. every cluster is fitted ALONE, with its own points and one box (7 parameters, a few ms
-         per Jacobian), instead of all the boxes against all the points;
-      2. if there are fewer boxes than `target_boxes` (some cluster holds touching boxes of the same
-         colour), the cluster with the highest unexplained error is split: the candidates of
-         `_propose_split_candidates` are fitted with ONLY that cluster's points and boxes. The boxes of
-         the other clusters are not re-optimised for every candidate (the old search did this);
-      3. the caller finishes with the joint fit on all the points, which starts from boxes that are
-         already almost in place and fixes the seams, overlaps and the points with no clear colour.
-
+    of that cluster and to no other. So every cluster is fitted ALONE (its own points, its own boxes,
+    a few ms per Jacobian) and the caller finishes with the joint fit on all the points, which starts
+    from boxes that are almost in place and fixes the seams, overlaps and points with no clear colour.
     The other clusters' boxes are passed as `context`, so a face covered by a neighbour is not
     penalised as "unsupported" while its cluster is fitted alone.
+
+    How many boxes a cluster holds is decided by EVIDENCE (evidence.Faces): top faces and walls, seen by
+    the normals of the points, that none of the cluster's boxes explains.
+
+      target_boxes = None (no --num_boxes): each cluster grows while there is evidence. Candidates are
+          the five of _propose_split_candidates plus "one box per top face" (Faces.boxes_from_tops).
+          They are fitted and the best is KEPT only if it lowers the cost by more than ACCEPT_COST_DROP
+          and is plausible (no sliver, every box owns points). Without this test the cost always
+          prefers more boxes (a real box fitted as two halves costs ~1% less). Up to MAX_BOXES boxes.
+
+      target_boxes = N: the count is a fact, so boxes are added until there are N, in the cluster with
+          the most evidence (the cluster that its boxes explain worst if there is none), keeping the
+          candidate with the lowest cost. A box added with no evidence (only the bisect fallback could
+          propose it) is reported in `notes`: the data do not show it.
     """
+    notes = notes if notes is not None else []
     rng = np.random.default_rng(0)
-    pts = []
+    pts, faces = [], []
     for idx in groups:
         sel = rng.choice(idx, SEARCH_MAX_POINTS, replace=False) if len(idx) > SEARCH_MAX_POINTS else idx
         pts.append(points_table[sel])
+        faces.append(Faces(points_table[idx]))
     group_boxes = [[b] for b in boxes]
+
+    def total() -> int:
+        return sum(len(gb) for gb in group_boxes)
+
+    def params(g: int) -> np.ndarray:
+        return _pack_boxes(group_boxes[g]).reshape(-1, 7)
 
     def context(g: int) -> np.ndarray | None:
         others = [b for h, gb in enumerate(group_boxes) if h != g for b in gb]
@@ -561,37 +586,101 @@ def _fit_by_group(
         return _fit_boxes(pts[g], candidate, f_scale, size_reg_xy, overlap_weight, max_nfev=SEARCH_MAX_NFEV,
                           on_iteration=on_iteration, stage=stage, context=context(g))
 
+    def candidates(g: int, evidence_points) -> list[list[Box]]:
+        cands = _propose_split_candidates(pts[g], group_boxes[g], evidence_points=evidence_points)
+        from_tops = faces[g].boxes_from_tops()
+        if from_tops is not None and len(from_tops) > len(group_boxes[g]):
+            cands.append(from_tops)
+        return cands
+
+    def plausible(fitted: list[Box], g: int) -> bool:
+        if any(min(b.length, b.width, b.height) < ACCEPT_MIN_SIDE for b in fitted):
+            return False
+        d = np.vstack([box_surface_distances(pts[g], p) for p in _pack_boxes(fitted).reshape(-1, 7)])
+        return bool(np.all(np.bincount(np.argmin(d, axis=0), minlength=len(fitted)) >= ACCEPT_MIN_POINTS))
+
     # 1. every cluster on its own
     for g in range(len(groups)):
         group_boxes[g], _ = fit(g, group_boxes[g], f"cluster {g + 1}/{len(groups)}: fit {len(group_boxes[g])} box(es)")
 
-    # 2. missing boxes: split the cluster that its boxes explain worst, using only its points
-    while sum(len(gb) for gb in group_boxes) < target_boxes:
-        energy = []
-        for g, gb in enumerate(group_boxes):
-            d = np.min(np.vstack([box_surface_distances(pts[g], p) for p in _pack_boxes(gb).reshape(-1, 7)]), axis=0)
-            energy.append(float(np.sum(np.minimum(d, 0.05) ** 2)))
-        if max(energy) > 1e-3:
-            g = int(np.argmax(energy))
-        else:   # everything is explained (e.g. flush boxes of the same colour): split the biggest volume
-            g = int(np.argmax([sum(b.length * b.width * b.height for b in gb) for gb in group_boxes]))
-        candidates = _propose_split_candidates(pts[g], group_boxes[g])
-        best_boxes, best_cost = None, np.inf
-        for c, cand in enumerate(candidates):
-            fitted, cost = fit(g, cand, f"cluster {g + 1}: split candidate {c + 1}/{len(candidates)}")
-            if cost < best_cost:
-                best_cost, best_boxes = cost, fitted
-        group_boxes[g] = best_boxes
+    # 2. how many boxes does each cluster hold?
+    if target_boxes is None:
+        for g in range(len(groups)):
+            while total() < MAX_BOXES:
+                evidence_points, n_regions = faces[g].evidence(params(g))
+                if n_regions == 0:
+                    break
+                room = MAX_BOXES - total() + len(group_boxes[g])
+                cands = [c for c in candidates(g, evidence_points) if len(group_boxes[g]) < len(c) <= room]
+                group_boxes[g], base_cost = fit(g, group_boxes[g], f"cluster {g + 1}: current {len(group_boxes[g])} box(es)")
+                results = []
+                for c, cand in enumerate(cands):
+                    fitted, cost = fit(g, cand, f"cluster {g + 1}: split candidate {c + 1}/{len(cands)}")
+                    if plausible(fitted, g):
+                        results.append((fitted, cost))
+                best, best_cost = _choose(results) if results else (None, np.inf)
+                if best is None or base_cost - best_cost <= ACCEPT_COST_DROP * base_cost:
+                    notes.append(f"cluster {g + 1}: {n_regions} region(s) of faces that its {len(group_boxes[g])} box(es) "
+                                 f"do not explain, but no split lowered the cost by more than "
+                                 f"{100 * ACCEPT_COST_DROP:.0f}%: kept {len(group_boxes[g])}")
+                    break
+                group_boxes[g] = best
+        if total() >= MAX_BOXES and any(faces[g].evidence(params(g))[1] for g in range(len(groups))):
+            notes.append(f"reached the limit of {MAX_BOXES} boxes with evidence of more")
+    else:
+        while total() < target_boxes:
+            found = [faces[g].evidence(params(g)) for g in range(len(groups))]
+            with_evidence = [g for g in range(len(groups)) if found[g][1] > 0]
+            if with_evidence:
+                g = max(with_evidence, key=lambda k: len(found[k][0]))
+                evidence_points = found[g][0]
+            else:   # the data do not show another box: the one with the worst fit, or the biggest, is bisected
+                evidence_points = None
+                energy = []
+                for k in range(len(groups)):
+                    d = np.min(np.vstack([box_surface_distances(pts[k], p) for p in params(k)]), axis=0)
+                    energy.append(float(np.sum(np.minimum(d, 0.05) ** 2)))
+                if max(energy) > 1e-3:
+                    g = int(np.argmax(energy))
+                else:
+                    g = int(np.argmax([sum(b.length * b.width * b.height for b in gb) for gb in group_boxes]))
+                notes.append(f"cluster {g + 1}: a box was added only because --num_boxes asks for it; the faces "
+                             f"seen are explained by its {len(group_boxes[g])} box(es) (touching boxes with "
+                             f"flush walls and the same height cannot be told apart)")
+            cands = [c for c in candidates(g, evidence_points) if len(c) == len(group_boxes[g]) + 1]
+            results = [fit(g, cand, f"cluster {g + 1}: split candidate {c + 1}/{len(cands)}")
+                       for c, cand in enumerate(cands)]
+            group_boxes[g] = _choose(results)[0]
 
     return [b for gb in group_boxes for b in gb]
+
+
+def _choose(results: list[tuple[list[Box], float]]) -> tuple[list[Box], float]:
+    """The best (boxes, cost) of the fitted candidates, with a tie-break for stacking.
+
+    Some arrangements show exactly the same surface to the cameras: a 10 cm box next to a 6 cm box is
+    the same, for the visible faces, as a 6 cm slab under both with a 4 cm box on top (the hidden walls
+    are what differ), and their costs differ by ~0.5%, which noise decides. When costs are within
+    TIE_TOLERANCE, boxes resting on the table win over stacked ones: stacking is only chosen when the
+    cost clearly asks for it (a really stacked box, which a table-resting box cannot explain, costs far more).
+    """
+    best_cost = min(cost for _, cost in results)
+    tied = [r for r in results if r[1] <= best_cost * (1.0 + TIE_TOLERANCE)]
+    return min(tied, key=lambda r: (sum(b.z > TABLE_Z_SNAP for b in r[0]), r[1]))
 
 
 def _propose_split_candidates(
     points_table: np.ndarray,
     boxes: list[Box],
     colour_dist: np.ndarray | None = None,
+    evidence_points: np.ndarray | None = None,
 ) -> list[list[Box]]:
-    """Build up to 3 candidate (m + 1)-box initializations from the current m-box fit."""
+    """Build up to 5 candidate (m + 1)-box initializations from the current m-box fit.
+
+    evidence_points: faces that no box explains (evidence.Faces.evidence). They are added to the points
+    farther than RESIDUAL_THRESH from every box, so a step of a few millimetres (invisible to a 1.5 cm
+    residual) also gives the peel / carve candidates something to work on.
+    """
     bp = _pack_boxes(boxes).reshape(len(boxes), 7)
     dists = np.vstack([box_surface_distances(points_table, p) for p in bp])
     if colour_dist is not None:
@@ -605,8 +694,12 @@ def _propose_split_candidates(
 
     # Candidates 1 & 2: residual peeling (add + carve) on the largest high-residual cluster
     high_mask = min_d > RESIDUAL_THRESH
-    if high_mask.sum() >= MIN_CLUSTER_PTS:
-        res_pts = points_table[high_mask]
+    res_pts, res_owner = points_table[high_mask], owner[high_mask]
+    if evidence_points is not None and len(evidence_points):
+        ev_dists = np.vstack([box_surface_distances(evidence_points, p) for p in bp])
+        res_pts = np.vstack([res_pts, evidence_points])
+        res_owner = np.concatenate([res_owner, np.argmin(ev_dists, axis=0)])
+    if len(res_pts) >= MIN_CLUSTER_PTS:
         rc = o3d.geometry.PointCloud()
         rc.points = o3d.utility.Vector3dVector(res_pts)
         labels = np.asarray(rc.cluster_dbscan(eps=RESIDUAL_DBSCAN_EPS, min_points=RESIDUAL_DBSCAN_MIN_PTS))
@@ -617,7 +710,7 @@ def _propose_split_candidates(
             cluster_pts = res_pts[sel]
             if len(cluster_pts) >= MIN_CLUSTER_PTS:
                 candidates.append(list(boxes) + [_fit_box_to_points(cluster_pts)])
-                c_owner = int(np.bincount(owner[high_mask][sel], minlength=len(boxes)).argmax())
+                c_owner = int(np.bincount(res_owner[sel], minlength=len(boxes)).argmax())
                 carved = _carve_box_for_cluster(boxes[c_owner], cluster_pts, points_table[owner == c_owner])
                 if carved is not None:
                     trimmed, b_new = carved
@@ -661,15 +754,23 @@ def optimize_boxes(
     assignment: np.ndarray | None = None,
     on_iteration=None,
     groups: list[np.ndarray] | None = None,
+    verbose: bool = True,
 ) -> list[Box]:
     """Refine box poses and dimensions in the table frame using least_squares.
 
+    num_boxes: how many boxes there are, if known. If None, the number is decided by the data: a cluster
+    gets another box only where faces (tops and walls) are not explained by its boxes and the split
+    lowers the cost clearly (see `_fit_by_group` and evidence.py), up to MAX_BOXES. If given, it is
+    trusted (boxes are added until there are that many), and the data are used to warn when they
+    disagree: faces that the final boxes do not explain, or a box added with no evidence for it.
+
     groups (optional): one index array (into points_camera0) per initial box, with the points of
-    the cluster that box was made from (Level 4: the colour clusters). Used only when `num_boxes` asks
-    for more boxes than there are clusters: then the boxes are fitted cluster by cluster, and only the
-    cluster that needs another box is split, with its own points only, before the joint fit on all the
-    points (see `_fit_by_group`). When every cluster is already one box the initial boxes are already
-    good and a single joint fit is enough, so `groups` changes nothing. Without it, as before.
+    the cluster that box was made from (Level 4: the colour clusters). The boxes are then fitted cluster
+    by cluster, and only a cluster that needs another box is split, with its own points only, before the
+    joint fit on all the points (see `_fit_by_group`). With `num_boxes` given and every cluster already
+    one box, the initial boxes are good and a single joint fit is enough, so `groups` changes nothing.
+    Without `groups` and without `num_boxes`, the points are given to the closest initial box.
+    verbose: print the warnings above.
 
     on_iteration(boxes_params (K, 7) in the table frame, cost, stage): called after every
     iteration of every fit (initial fit, each split candidate, final fit), for visualization.
@@ -684,8 +785,9 @@ def optimize_boxes(
       "colour":    like geometric, but a point also pays for a colour different from the box's
                    (`point_colours`, RGB). Box colours are measured once, before the final fit.
     """
+    auto = num_boxes is None and association != "fixed"      # the number of boxes is decided by the data
     target_boxes = len(initial_boxes) if num_boxes is None else num_boxes
-    if target_boxes <= 0 or len(points_camera0) == 0:
+    if len(points_camera0) == 0 or (not auto and target_boxes <= 0):
         return []
 
     points_table = to_frame(points_camera0, T_camera0_table)
@@ -702,10 +804,13 @@ def optimize_boxes(
         boxes = [_fit_box_to_points(points_table)]
     use_colour = association == "colour" and point_colours is not None
 
-    if groups is not None and len(groups) == len(boxes) < target_boxes:
-        boxes = _fit_by_group(points_table, boxes, groups, target_boxes, f_scale, size_reg_xy, overlap_weight,
-                              on_iteration=on_iteration)
-    elif len(boxes) < target_boxes:
+    if auto and groups is None:
+        boxes, groups = _groups_from_boxes(points_table, boxes)
+    notes: list[str] = []
+    if groups is not None and len(groups) == len(boxes) and (auto or len(boxes) < target_boxes):
+        boxes = _fit_by_group(points_table, boxes, groups, None if auto else target_boxes, f_scale, size_reg_xy,
+                              overlap_weight, on_iteration=on_iteration, notes=notes)
+    elif not auto and len(boxes) < target_boxes:
         rng = np.random.default_rng(0)
         if len(points_table) > SEARCH_MAX_POINTS:
             keep = rng.choice(len(points_table), SEARCH_MAX_POINTS, replace=False)
@@ -735,8 +840,33 @@ def optimize_boxes(
             boxes = best_boxes
 
     colour_dist = _colour_distances(points_table, point_colours, boxes) if use_colour else None
-    return _final_fit(points_table, boxes, f_scale, size_reg_xy, overlap_weight,
-                      colour_dist=colour_dist, on_iteration=on_iteration)
+    fitted = _final_fit(points_table, boxes, f_scale, size_reg_xy, overlap_weight,
+                        colour_dist=colour_dist, on_iteration=on_iteration)
+    if verbose:
+        for note in notes:
+            print(f"  WARNING: {note}")
+        _report_unexplained(points_table, fitted, None if auto else num_boxes)
+    return fitted
+
+
+def _groups_from_boxes(points_table: np.ndarray, boxes: list[Box]) -> tuple[list[Box], list[np.ndarray]]:
+    """Without clusters from the caller: every point goes to the closest initial box (boxes with no points are dropped)."""
+    dists = np.vstack([box_surface_distances(points_table, p) for p in _pack_boxes(boxes).reshape(-1, 7)])
+    owner = np.argmin(dists, axis=0)
+    groups = [np.where(owner == k)[0] for k in range(len(boxes))]
+    keep = [k for k, g in enumerate(groups) if len(g) >= MIN_CLUSTER_PTS]
+    return [boxes[k] for k in keep], [groups[k] for k in keep]
+
+
+def _report_unexplained(points_table: np.ndarray, boxes: list[Box], num_boxes: int | None) -> None:
+    """After the final fit: warn if some faces of the cloud are still not explained by any box."""
+    evidence_points, n_regions = Faces(points_table).evidence(_pack_boxes(boxes).reshape(-1, 7))
+    if n_regions == 0:
+        return
+    why = ("there may be more boxes than --num_boxes " + str(num_boxes) + ", or a box is badly placed"
+           if num_boxes is not None else "no split lowered the cost enough, or the limit of boxes was reached")
+    print(f"  WARNING: {n_regions} region(s) of the cloud ({len(evidence_points)} face points) are not "
+          f"explained by the {len(boxes)} boxes: {why}")
 
 
 def _colour_distances(points_table: np.ndarray, point_colours: np.ndarray, boxes: list[Box]) -> np.ndarray:
