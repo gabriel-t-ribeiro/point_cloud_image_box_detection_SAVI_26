@@ -171,9 +171,14 @@ def main():
                         for c in obj_clouds]
         bbox_result_boxes = bounding_box.boxes_to_result(baseline, seg.T_camera0_table)
 
+        # groups: the points of each segmented cluster (obj_points is the clusters stacked in order, so
+        # they are consecutive ranges). If fewer clusters than boxes, only the cluster that needs another
+        # box is split, with its own points, instead of re-fitting every box against all the points.
+        offsets = np.cumsum([0] + [len(c.points) for c in obj_clouds])
+        groups = [np.arange(offsets[k], offsets[k + 1]) for k in range(len(obj_clouds))]
         opt_boxes = optimization.optimize_boxes(all_points, boxes, seg.T_camera0_table, num_boxes=args.num_boxes,
                                                 association="colour", point_colours=all_colours,
-                                                on_iteration=make_tick(bar, viewer))
+                                                on_iteration=make_tick(bar, viewer), groups=groups)
         result_boxes = bounding_box.boxes_to_result(opt_boxes, seg.T_camera0_table)
 
         # Level 4 comparison (only when some cluster was split by colour):

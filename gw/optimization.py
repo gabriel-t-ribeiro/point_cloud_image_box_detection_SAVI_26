@@ -20,7 +20,12 @@ On every residual evaluation:
 
 When segmentation merges touching boxes into fewer clusters than `num_boxes`
 (Level 3), `optimize_boxes` grows the box set one box at a time by trying up to
-three geometric split candidates and keeping the one with the lowest objective:
+five geometric split candidates and keeping the one with the lowest objective.
+If the caller passes `groups` (the points of each segmented cluster, e.g. the colour
+clusters of Level 4), all of this is done PER CLUSTER (see `_fit_by_group`): a cluster that
+is already a single box is fitted once, on its own points, and is never touched again by
+the search; only the cluster that needs another box is split, using only its own points.
+The candidates are:
   - peel_add:   add a new box on the largest high-residual (> 1.5 cm) cluster
                 (handles disjoint/stacked unexplained regions).
   - peel_carve: trim the existing box that owns the high-residual cluster along
@@ -70,8 +75,8 @@ SEARCH_MAX_NFEV = 60          # cap least_squares evaluations per candidate duri
 # Speed (see _fit_boxes). None of these change the objective, only how it is minimised.
 FINAL_MAX_POINTS = 60000      # the final fit uses a random subsample of this many points (0 = all of them) ...
 POLISH_NFEV = 3               # ... followed by a short polish on ALL the points (0 = no polish; 1 is not enough)
-FTOL = 1e-6                   # least_squares stops when the cost improves by less than FTOL (relative); default 1e-8
-XTOL = 1e-6                   # ... or when the parameters move by less than XTOL (relative); default 1e-8
+FTOL = 1e-4                   # least_squares stops when the cost improves by less than FTOL (relative); default 1e-8
+XTOL = 1e-4                   # ... or when the parameters move by less than XTOL (relative); default 1e-8
 FD_REL_STEP = np.sqrt(np.finfo(float).eps)   # finite-difference step of the Jacobian (same as scipy's)
 
 
@@ -155,7 +160,8 @@ def _face_samples(params: np.ndarray, tree: cKDTree) -> tuple[np.ndarray, np.nda
     return samples, dist
 
 
-def _face_support_residuals(boxes_params: np.ndarray, tree: cKDTree, weight: float, face_data=None) -> np.ndarray:
+def _face_support_residuals(boxes_params: np.ndarray, tree: cKDTree, weight: float, face_data=None,
+                            context: np.ndarray | None = None) -> np.ndarray:
     """One residual per face sample: weight * distance to the nearest data point.
 
     Samples that cannot be observed give 0 (least_squares needs a fixed-length residual vector):
@@ -163,6 +169,8 @@ def _face_support_residuals(boxes_params: np.ndarray, tree: cKDTree, weight: flo
     touch, the part of a lower box's top covered by a stacked box).
 
     face_data: optional [_face_samples(box) for every box], when the caller already has them.
+    context:   optional (C, 7) boxes that are NOT being fitted but exist (the other clusters, when a
+               single cluster is fitted on its own): faces touching them are hidden too.
     """
     if face_data is None:
         face_data = [_face_samples(p, tree) for p in boxes_params]
@@ -171,6 +179,9 @@ def _face_support_residuals(boxes_params: np.ndarray, tree: cKDTree, weight: flo
         hidden = samples[:, 2] < FACE_HIDDEN_MARGIN
         for j, other in enumerate(boxes_params):
             if j != kb:
+                hidden |= _inside_or_on(samples, other, FACE_HIDDEN_MARGIN)
+        if context is not None:
+            for other in context:
                 hidden |= _inside_or_on(samples, other, FACE_HIDDEN_MARGIN)
         out.append(np.where(hidden, 0.0, weight * dist))
     return np.concatenate(out)
@@ -332,6 +343,7 @@ def _fit_boxes(
     on_iteration=None,
     stage: str = "",
     support_tree: cKDTree | None = None,
+    context: np.ndarray | None = None,
 ) -> tuple[list[Box], float]:
     """Run joint nonlinear least-squares on `boxes` in the table frame.
 
@@ -347,6 +359,11 @@ def _fit_boxes(
 
     support_tree: cKDTree of the data points for the face-support term; built here if not given
     (the final fit passes the tree of ALL the points, so a subsample does not weaken that term).
+
+    context: (C, 7) boxes that are not optimised but are there (the other clusters, when only one
+    cluster's points are used). Only used to decide which faces cannot be seen (a face covered by
+    a neighbour has no data, so it must not be penalised). Not used in the overlap penalty: those
+    boxes are still rough estimates, and the final joint fit takes care of the overlaps.
 
     Speed: the cost is dominated by the distances from the N points to the K boxes. Perturbing one
     parameter of box b changes only the distances to box b, so the Jacobian (finite differences,
@@ -391,7 +408,7 @@ def _fit_boxes(
             parts = [np.min(dists, axis=0)]
         parts.append(size_reg_xy * (boxes_params[:, 4] + boxes_params[:, 5]))
         if FACE_SUPPORT_WEIGHT > 0.0:
-            parts.append(_face_support_residuals(boxes_params, tree, FACE_SUPPORT_WEIGHT, face_data))
+            parts.append(_face_support_residuals(boxes_params, tree, FACE_SUPPORT_WEIGHT, face_data, context))
         if pairs and overlap_weight > 0.0:
             parts.append(np.array(
                 [overlap_weight * _box_overlap_depth(boxes_params[i], boxes_params[j]) for i, j in pairs],
@@ -501,6 +518,74 @@ def _final_fit(
     return fitted
 
 
+def _fit_by_group(
+    points_table: np.ndarray,
+    boxes: list[Box],
+    groups: list[np.ndarray],
+    target_boxes: int,
+    f_scale: float,
+    size_reg_xy: float,
+    overlap_weight: float,
+    on_iteration=None,
+) -> list[Box]:
+    """Fit the boxes cluster by cluster. Returns the boxes (one list, group order), ready for the joint fit.
+
+    groups[g] are the indices (into points_table) of cluster g, and boxes[g] is its initial box.
+    This is what the colour segmentation already knows: the points of a cluster belong to the boxes
+    of that cluster and to no other. So:
+
+      1. every cluster is fitted ALONE, with its own points and one box (7 parameters, a few ms
+         per Jacobian), instead of all the boxes against all the points;
+      2. if there are fewer boxes than `target_boxes` (some cluster holds touching boxes of the same
+         colour), the cluster with the highest unexplained error is split: the candidates of
+         `_propose_split_candidates` are fitted with ONLY that cluster's points and boxes. The boxes of
+         the other clusters are not re-optimised for every candidate (the old search did this);
+      3. the caller finishes with the joint fit on all the points, which starts from boxes that are
+         already almost in place and fixes the seams, overlaps and the points with no clear colour.
+
+    The other clusters' boxes are passed as `context`, so a face covered by a neighbour is not
+    penalised as "unsupported" while its cluster is fitted alone.
+    """
+    rng = np.random.default_rng(0)
+    pts = []
+    for idx in groups:
+        sel = rng.choice(idx, SEARCH_MAX_POINTS, replace=False) if len(idx) > SEARCH_MAX_POINTS else idx
+        pts.append(points_table[sel])
+    group_boxes = [[b] for b in boxes]
+
+    def context(g: int) -> np.ndarray | None:
+        others = [b for h, gb in enumerate(group_boxes) if h != g for b in gb]
+        return _pack_boxes(others).reshape(-1, 7) if others else None
+
+    def fit(g: int, candidate: list[Box], stage: str) -> tuple[list[Box], float]:
+        return _fit_boxes(pts[g], candidate, f_scale, size_reg_xy, overlap_weight, max_nfev=SEARCH_MAX_NFEV,
+                          on_iteration=on_iteration, stage=stage, context=context(g))
+
+    # 1. every cluster on its own
+    for g in range(len(groups)):
+        group_boxes[g], _ = fit(g, group_boxes[g], f"cluster {g + 1}/{len(groups)}: fit {len(group_boxes[g])} box(es)")
+
+    # 2. missing boxes: split the cluster that its boxes explain worst, using only its points
+    while sum(len(gb) for gb in group_boxes) < target_boxes:
+        energy = []
+        for g, gb in enumerate(group_boxes):
+            d = np.min(np.vstack([box_surface_distances(pts[g], p) for p in _pack_boxes(gb).reshape(-1, 7)]), axis=0)
+            energy.append(float(np.sum(np.minimum(d, 0.05) ** 2)))
+        if max(energy) > 1e-3:
+            g = int(np.argmax(energy))
+        else:   # everything is explained (e.g. flush boxes of the same colour): split the biggest volume
+            g = int(np.argmax([sum(b.length * b.width * b.height for b in gb) for gb in group_boxes]))
+        candidates = _propose_split_candidates(pts[g], group_boxes[g])
+        best_boxes, best_cost = None, np.inf
+        for c, cand in enumerate(candidates):
+            fitted, cost = fit(g, cand, f"cluster {g + 1}: split candidate {c + 1}/{len(candidates)}")
+            if cost < best_cost:
+                best_cost, best_boxes = cost, fitted
+        group_boxes[g] = best_boxes
+
+    return [b for gb in group_boxes for b in gb]
+
+
 def _propose_split_candidates(
     points_table: np.ndarray,
     boxes: list[Box],
@@ -575,8 +660,16 @@ def optimize_boxes(
     point_colours: np.ndarray | None = None,
     assignment: np.ndarray | None = None,
     on_iteration=None,
+    groups: list[np.ndarray] | None = None,
 ) -> list[Box]:
     """Refine box poses and dimensions in the table frame using least_squares.
+
+    groups (optional): one index array (into points_camera0) per initial box, with the points of
+    the cluster that box was made from (Level 4: the colour clusters). Used only when `num_boxes` asks
+    for more boxes than there are clusters: then the boxes are fitted cluster by cluster, and only the
+    cluster that needs another box is split, with its own points only, before the joint fit on all the
+    points (see `_fit_by_group`). When every cluster is already one box the initial boxes are already
+    good and a single joint fit is enough, so `groups` changes nothing. Without it, as before.
 
     on_iteration(boxes_params (K, 7) in the table frame, cost, stage): called after every
     iteration of every fit (initial fit, each split candidate, final fit), for visualization.
@@ -609,7 +702,10 @@ def optimize_boxes(
         boxes = [_fit_box_to_points(points_table)]
     use_colour = association == "colour" and point_colours is not None
 
-    if len(boxes) < target_boxes:
+    if groups is not None and len(groups) == len(boxes) < target_boxes:
+        boxes = _fit_by_group(points_table, boxes, groups, target_boxes, f_scale, size_reg_xy, overlap_weight,
+                              on_iteration=on_iteration)
+    elif len(boxes) < target_boxes:
         rng = np.random.default_rng(0)
         if len(points_table) > SEARCH_MAX_POINTS:
             keep = rng.choice(len(points_table), SEARCH_MAX_POINTS, replace=False)
