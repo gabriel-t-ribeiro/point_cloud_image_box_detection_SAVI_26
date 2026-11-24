@@ -1,0 +1,1 @@
+gw/scenes/** filter=lfs diff=lfs merge=lfs -text

@@ -1,6 +1,4 @@
 .DS_Store
 /.idea
 
-# Scenes generated with the simulator (~40 MB each); regenerate them from the configs
-gw/scenes/
 __pycache__/
