@@ -117,14 +117,54 @@ def iou_3d(a, b):
     """3D IoU of two z-up boxes (x, y, z_base, yaw, length, width, height):
     area of the intersection of the two rectangles seen from above x overlap in height."""
     import cv2
-    rect_a = ((a[0], a[1]), (a[4], a[5]), np.degrees(a[3]))
-    rect_b = ((b[0], b[1]), (b[4], b[5]), np.degrees(b[3]))
+    if min(a[4], a[5], a[6], b[4], b[5], b[6]) <= 0:
+        return 0.0
+    rect_a = ((float(a[0]), float(a[1])), (float(a[4]), float(a[5])), float(np.degrees(a[3])))
+    rect_b = ((float(b[0]), float(b[1])), (float(b[4]), float(b[5])), float(np.degrees(b[3])))
     kind, polygon = cv2.rotatedRectangleIntersection(rect_a, rect_b)
-    area = cv2.contourArea(cv2.convexHull(polygon)) if kind != cv2.INTERSECT_NONE else 0.0
+    has_poly = kind != cv2.INTERSECT_NONE and polygon is not None and len(polygon) > 0
+    area = cv2.contourArea(cv2.convexHull(polygon)) if has_poly else 0.0
     overlap_z = max(0.0, min(a[2] + a[6], b[2] + b[6]) - max(a[2], b[2]))
     intersection = area * overlap_z
     union = a[4] * a[5] * a[6] + b[4] * b[5] * b[6] - intersection
-    return intersection / union
+    return float(intersection / union) if union > 0 else 0.0
+
+
+def match_boxes_iou(ests_table, trues_table):
+    """Greedily match each true box to the unused estimated box with the highest 3D IoU.
+
+    Returns `(ious, matches)` where `ious` has one float per true box (0.0 if unmatched)
+    and `matches` is a list of `(true_idx, est_idx_or_None, iou)` tuples.
+    """
+    ious = []
+    matches = []
+    used = set()
+    for k, true in enumerate(trues_table):
+        options = [(iou_3d(e, true), j) for j, e in enumerate(ests_table) if j not in used]
+        if not options or max(options)[0] == 0:
+            ious.append(0.0)
+            matches.append((k, None, 0.0))
+            continue
+        iou, j = max(options)
+        used.add(j)
+        ious.append(iou)
+        matches.append((k, j, iou))
+    return ious, matches
+
+
+def fallback_table_frame(ground_truth):
+    """Return a z-up 4x4 T_camera0_table from ground_truth when optimization_trace.json is absent."""
+    cams = {c["image"]: c for c in ground_truth.get("cameras", [])}
+    cam0 = cams.get("000")
+    if cam0 is not None and "T_world_camera" in cam0:
+        return np.linalg.inv(np.array(cam0["T_world_camera"], dtype=float))
+    boxes = ground_truth.get("boxes")
+    if boxes:
+        b = boxes[0]
+        T_base = np.array(b["T_camera0_box"], dtype=float).copy()
+        T_base[:3, 3] -= (float(b["height"]) / 2.0) * T_base[:3, 2]
+        return T_base
+    return np.eye(4)
 
 
 def box_errors(est, true):
@@ -157,18 +197,12 @@ def print_box_errors(result_boxes, ground_truth, T_camera0_table, title):
 
     print(f"\n  {title}")
     print("  box | IoU   | pos (mm) | z (mm) | yaw (deg) | length (mm) | width (mm) | height (mm)")
-    ious = []
-    used = set()
-    for k, true in enumerate(trues):
-        options = [(iou_3d(e, true), j) for j, e in enumerate(ests) if j not in used]
-        if not options or max(options)[0] == 0:
+    ious, matches = match_boxes_iou(ests, trues)
+    for k, j, iou in matches:
+        if j is None:
             print(f"  {k+1:3d} | 0.000 | not found")
-            ious.append(0.0)
             continue
-        iou, j = max(options)
-        used.add(j)
-        ious.append(iou)
-        e = box_errors(ests[j], true)
+        e = box_errors(ests[j], trues[k])
         print(f"  {k+1:3d} | {iou:.3f} | {e['position_mm']:8.1f} | {e['z_mm']:+6.1f} | {e['yaw_deg']:+9.2f} | "
               f"{e['length_mm']:+11.1f} | {e['width_mm']:+10.1f} | {e['height_mm']:+11.1f}")
     if ious:
