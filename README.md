@@ -146,6 +146,41 @@ the fitting code did not change.
 Regenerate with `./segmentation_plots.py --scene <scene> --poses true --seed 0 --output_dir ../docs/assets/segmentation`
 (from `gw/`). Interactive version: section 3 of the GitHub Pages site ([`docs/index.html`](docs/index.html#table)).
 
+### Levels 1 & 2: Bounding Box vs. Optimization & Noise Sensitivity
+
+To treat the bounding-box baselines fairly against optimization, `gw/bounding_box.py` applies statistical outlier removal (`remove_statistical_outlier(nb_neighbors=20, std_ratio=2.0)`) before computing `open3d`, `open3d_minimal`, and `planes`.
+
+We generated Level 1 (1 box) and Level 2 (3 separated boxes) scenes with `savi_box_simulator.py` across 5 noise multipliers (`0.0x` = `--no_noise`, `0.5x`, `1.0x` = `base.json` default, `2.0x`, `3.0x` scaling `depth_std`, `flying_pixels`, `edge_dropouts`, `color_std`, `blur_px`, and `misalignment_px`):
+
+#### Level 1 (1 box)
+
+| Noise | `open3d` IoU (Pos / Yaw) | `open3d_minimal` IoU (Pos / Yaw) | `planes` IoU (Pos / Yaw) | `optimization` IoU (Pos / Yaw) |
+|---|---|---|---|---|
+| `0.0x` (no noise) | 0.743 (9.4 mm / 2.17°) | 0.996 (0.2 mm / 0.00°) | **0.997** (0.2 mm / 0.01°) | **0.997** (0.2 mm / 0.00°) |
+| `0.5x` | 0.842 (1.8 mm / 3.31°) | 0.944 (1.2 mm / 0.01°) | **0.992** (0.6 mm / 0.03°) | **0.992** (0.6 mm / 0.01°) |
+| `1.0x` (default) | 0.762 (3.1 mm / 5.23°) | 0.888 (2.8 mm / 0.11°) | **0.966** (2.2 mm / 0.14°) | 0.965 (2.1 mm / 0.10°) |
+| `2.0x` | 0.522 (23.8 mm / 8.24°) | 0.701 (18.7 mm / 0.10°) | 0.693 (32.6 mm / 0.51°) | **0.711** (30.7 mm / 0.03°) |
+| `3.0x` | 0.000 (table seg. failed) | 0.000 (table seg. failed) | 0.000 (table seg. failed) | 0.000 (table seg. failed) |
+
+#### Level 2 (3 separated boxes)
+
+| Noise | `open3d` IoU (Pos / Yaw) | `open3d_minimal` IoU (Pos / Yaw) | `planes` IoU (Pos / Yaw) | `optimization` IoU (Pos / Yaw) |
+|---|---|---|---|---|
+| `0.0x` (no noise) | 0.631 (13.2 mm / 11.70°) | 0.997 (0.1 mm / 0.00°) | **0.998** (0.1 mm / 0.01°) | **0.998** (0.1 mm / 0.00°) |
+| `0.5x` | 0.632 (7.2 mm / 18.35°) | 0.929 (1.3 mm / 0.14°) | **0.994** (0.4 mm / 0.02°) | **0.994** (0.4 mm / 0.01°) |
+| `1.0x` (default) | 0.574 (14.4 mm / 17.28°) | 0.881 (2.3 mm / 0.16°) | **0.986** (0.8 mm / 0.07°) | 0.985 (0.8 mm / 0.06°) |
+| `2.0x` | 0.630 (9.8 mm / 7.27°) | 0.797 (4.4 mm / 0.65°) | 0.957 (2.4 mm / 0.46°) | **0.958** (2.3 mm / 0.48°) |
+| `3.0x` | 0.098 (200.9 mm / 34.19°) | 0.145 (191.9 mm / 34.87°) | 0.044 (123.0 mm / 37.96°) | **0.204** (202.0 mm / 33.03°) |
+
+![Noise sensitivity: Bounding Box vs. Optimization](gw/noise_sensitivity.png)
+
+**Does optimization bring any advantage over the bounding box on Level 1 & 2, and from what noise level?**
+- **At `0.0x` (no noise):** No — `open3d_minimal` (`0.996`–`0.997`), `planes` (`0.997`–`0.998`), and `optimization` (`0.997`–`0.998`) all solve the problem equally well. (`open3d` PCA OBB already drops to `0.631`–`0.743` because PCA axes tilt along the point cloud diagonal.)
+- **Starting from `0.5x` noise (and clearly at `1.0x` default noise):** Yes, compared to Open3D's bounding box (`open3d_minimal` drops from `0.996` → `0.944` at `0.5x`, `0.888` at `1.0x`, and `0.701` at `2.0x` on Level 1). Because `open3d_minimal` fits the convex hull of extreme points, remaining depth noise and edge artifacts inflate the box even after statistical outlier removal. Both `planes` (median face planes) and `optimization` (nonlinear least squares with `soft_l1` Huber-like loss) remain at `0.965`–`0.994` IoU through `1.0x`, with `optimization` gaining a slight edge at `2.0x` (`0.711` vs `0.693` on Level 1; `0.958` vs `0.957` on Level 2).
+- **At `3.0x` noise:** Upstream table-plane segmentation breaks down first (`table 3.08 × 1.50 m` on Level 1), limiting all box-fitting methods.
+
+Reproduce from `gw/` with `../.venv/bin/python benchmark_noise.py`.
+
 ## Getting the professor's updates
 
 1. On GitHub, open our fork `gabriel-t-ribeiro/SAVI_26-27` and click **Sync fork**.

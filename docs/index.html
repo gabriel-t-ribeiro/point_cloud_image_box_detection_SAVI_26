@@ -365,6 +365,28 @@
     <figure><img src="assets/optimization/level_4_3_cost.png" alt="level_4 cost per iteration" /><figcaption>level_4: a single fit (the colour groups already give the 3 boxes) on a 60 000-point sample, converged in about 6 iterations, then 2 polish iterations on all the points (after the dashed line).</figcaption></figure>
     </details>
 
+    <details open><summary>Levels 1 &amp; 2: Bounding Box vs. Optimization across sensor noise</summary>
+    <p>To treat the bounding-box baselines fairly, <code>gw/bounding_box.py</code> removes statistical outliers first (<code>remove_statistical_outlier(nb_neighbors=20, std_ratio=2.0)</code>) for <code>open3d</code>, <code>open3d_minimal</code>, and <code>planes</code>. We swept the simulator's sensor noise (<code>depth_std</code>, <code>flying_pixels</code>, <code>edge_dropouts</code>, <code>color_std</code>, <code>blur_px</code>, <code>misalignment_px</code>) from <code>0.0x</code> (<code>--no_noise</code>) to <code>3.0x</code> <code>base.json</code> on Level 1 (1 box) and Level 2 (3 separated boxes). Green = best in its row.</p>
+    <div class="table-wrap"><table>
+      <tr><th>Level 1 (1 box) — Noise</th><th class="num">Open3D OBB</th><th class="num">Open3D minimal OBB</th><th class="num">Ours (planes)</th><th class="num">Least squares</th></tr>
+      <tr><td>0.0x (no noise)</td><td class="num">0.743</td><td class="num">0.996</td><td class="num best">0.997</td><td class="num best">0.997</td></tr>
+      <tr><td>0.5x</td><td class="num">0.842</td><td class="num">0.944</td><td class="num best">0.992</td><td class="num best">0.992</td></tr>
+      <tr><td>1.0x (default)</td><td class="num">0.762</td><td class="num">0.888</td><td class="num best">0.966</td><td class="num">0.965</td></tr>
+      <tr><td>2.0x</td><td class="num">0.522</td><td class="num">0.701</td><td class="num">0.693</td><td class="num best">0.711</td></tr>
+      <tr><td>3.0x (table seg. failed)</td><td class="num">0.000</td><td class="num">0.000</td><td class="num">0.000</td><td class="num">0.000</td></tr>
+    </table></div>
+    <div class="table-wrap"><table>
+      <tr><th>Level 2 (3 boxes) — Noise</th><th class="num">Open3D OBB</th><th class="num">Open3D minimal OBB</th><th class="num">Ours (planes)</th><th class="num">Least squares</th></tr>
+      <tr><td>0.0x (no noise)</td><td class="num">0.631</td><td class="num">0.997</td><td class="num best">0.998</td><td class="num best">0.998</td></tr>
+      <tr><td>0.5x</td><td class="num">0.632</td><td class="num">0.929</td><td class="num best">0.994</td><td class="num best">0.994</td></tr>
+      <tr><td>1.0x (default)</td><td class="num">0.574</td><td class="num">0.881</td><td class="num best">0.986</td><td class="num">0.985</td></tr>
+      <tr><td>2.0x</td><td class="num">0.630</td><td class="num">0.797</td><td class="num">0.957</td><td class="num best">0.958</td></tr>
+      <tr><td>3.0x (table seg. failed)</td><td class="num">0.098</td><td class="num">0.145</td><td class="num">0.044</td><td class="num best">0.204</td></tr>
+    </table></div>
+    <figure><img src="assets/noise_sensitivity.png" alt="Bounding Box vs. Optimization across Sensor Noise Levels" /><figcaption>Mean 3D IoU vs. sensor noise multiplier on Level 1 and Level 2. Reproduced with <code>cd gw &amp;&amp; ../.venv/bin/python benchmark_noise.py</code>.</figcaption></figure>
+    <p><strong>Conclusion:</strong> At <code>0.0x</code> noise, <code>open3d_minimal</code> (0.996–0.997) matches <code>planes</code> and <code>optimization</code> (0.997–0.998). Starting from <code>0.5x</code> noise (and clearly at <code>1.0x</code> default noise), <code>open3d_minimal</code> degrades (0.996 → 0.944 → 0.888 → 0.701 on Level 1) because extreme noisy points inflate its convex hull even after statistical outlier removal, whereas median-plane fitting and <code>soft_l1</code> least squares stay at 0.965–0.994 IoU through <code>1.0x</code> and optimization gains a slight edge at <code>2.0x</code> (0.711 vs 0.693 on Level 1). At <code>3.0x</code>, upstream table-plane segmentation breaks down first.</p>
+    </details>
+
     <!-- ================================================================ run -->
     <h2 id="commands">Run it</h2>
 <pre><code>cd gw
