@@ -32,6 +32,9 @@ The candidates are:
   - peel_carve: trim the existing box that owns the high-residual cluster along
                 its separating axis and fit a new box to the cut-away points
                 (handles touching boxes of different heights, widths, or yaws).
+  - region_carve: the same carve, once per region of unexplained faces (evidence.py)
+                (when every wall of a box is unexplained the high-residual cluster is the whole box,
+                and the carve above has nothing left to keep).
   - bisect:     split the highest-error (or largest) box in half along its
                 longest horizontal axis (handles flush aligned boxes and acts
                 as a clean fallback).
@@ -44,7 +47,7 @@ from scipy.optimize import least_squares
 from scipy.spatial import cKDTree
 
 from bounding_box import Box
-from evidence import Faces
+from evidence import CLUSTER_EPS, CLUSTER_MIN_PTS, MIN_FACE_POINTS, Faces
 from segmentation import chromaticity, to_frame, COLOUR_MIN_BRIGHTNESS
 
 F_SCALE = 0.01            # soft_l1 transition scale (m): errors > 1 cm are treated robustly
@@ -88,6 +91,10 @@ POLISH_NFEV = 3               # ... followed by a short polish on ALL the points
 FTOL = 1e-6                   # least_squares stops when the cost improves by less than FTOL (relative); default 1e-8
 XTOL = 1e-6                   # ... or when the parameters move by less than XTOL (relative); default 1e-8
 FD_REL_STEP = np.sqrt(np.finfo(float).eps)   # finite-difference step of the Jacobian (same as scipy's)
+
+# Flying pixels (see _inliers): statistical outlier removal before any fit, same as bounding_box.py
+OUTLIER_NEIGHBOURS = 20       # k: mean distance of every point to its k nearest neighbours ...
+OUTLIER_STD = 2.0             # ... points with mean distance > average + OUTLIER_STD * std are removed (0 = off)
 
 
 def box_surface_distances(points: np.ndarray, params: np.ndarray) -> np.ndarray:
@@ -678,7 +685,8 @@ def _propose_split_candidates(
     colour_dist: np.ndarray | None = None,
     evidence_points: np.ndarray | None = None,
 ) -> list[list[Box]]:
-    """Build up to 5 candidate (m + 1)-box initializations from the current m-box fit.
+    """Build candidate (m + 1)-box initializations from the current m-box fit (up to 5, plus one per
+    region of evidence).
 
     evidence_points: faces that no box explains (evidence.Faces.evidence). They are added to the points
     farther than RESIDUAL_THRESH from every box, so a step of a few millimetres (invisible to a 1.5 cm
@@ -724,6 +732,24 @@ def _propose_split_candidates(
                     b_low, b_high = carved_z
                     others = [boxes[i] for i in range(len(boxes)) if i != c_owner]
                     candidates.append(others + [b_low, b_high])
+
+    # Candidate 2b: one carve per region of unexplained faces. One box fitted over two touching boxes has a
+    # wrong yaw, so ALL its walls are unexplained; together with the high residuals they form one cluster
+    # around the whole box (DBSCAN joins the walls at the corners), and the carve above returns None.
+    # Each region alone (evidence.py's clustering, on face points only) is one wall, and can be cut away.
+    if evidence_points is not None and len(evidence_points) >= MIN_FACE_POINTS:
+        ev_owner = np.argmin(ev_dists, axis=0)
+        ev_cloud = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(evidence_points))
+        ev_labels = np.asarray(ev_cloud.cluster_dbscan(eps=CLUSTER_EPS, min_points=CLUSTER_MIN_PTS))
+        for k in range(ev_labels.max() + 1):
+            region = ev_labels == k
+            if region.sum() < MIN_FACE_POINTS:
+                continue
+            r_owner = int(np.bincount(ev_owner[region], minlength=len(boxes)).argmax())
+            carved = _carve_box_for_cluster(boxes[r_owner], evidence_points[region], points_table[owner == r_owner])
+            if carved is not None:
+                others = [boxes[i] for i in range(len(boxes)) if i != r_owner]
+                candidates.append(others + list(carved))
 
     # Candidates 3 & 4: bisect the box with highest residual energy (or largest volume)
     # along its longest horizontal axis AND along z (for flush aligned boxes).
@@ -796,6 +822,15 @@ def optimize_boxes(
     points_table = to_frame(points_camera0, T_camera0_table)
     boxes = list(initial_boxes)
 
+    keep = _inliers(points_table)
+    if keep is not None:
+        new_index = np.full(len(points_table), -1)
+        new_index[keep] = np.arange(len(keep))
+        points_table = points_table[keep]
+        point_colours = None if point_colours is None else np.asarray(point_colours)[keep]
+        assignment = None if assignment is None else np.asarray(assignment)[keep]
+        groups = None if groups is None else [new_index[g][new_index[g] >= 0] for g in groups]
+
     if association == "fixed":
         if assignment is None or len(boxes) != target_boxes:
             raise ValueError("association='fixed' needs one initial box per colour group and their assignment")
@@ -850,6 +885,22 @@ def optimize_boxes(
             print(f"  WARNING: {note}")
         _report_unexplained(points_table, fitted, None if auto else num_boxes)
     return fitted
+
+
+def _inliers(points_table: np.ndarray) -> np.ndarray | None:
+    """Indices of the points that are not flying pixels (None if the filter is off).
+
+    Where the depth jumps (a box edge in front of the table) the camera gives a few points in between.
+    The point term pulls a face towards them, and a face no camera sees has nothing to hold it: the
+    bottom of a floating box went 8 mm down (stress_test3). Open3D's remove_statistical_outlier: for
+    every point, the mean distance d_i to its OUTLIER_NEIGHBOURS nearest neighbours; points with
+    d_i > mean(d) + OUTLIER_STD * std(d) are removed (isolated points have far neighbours).
+    """
+    if not OUTLIER_STD or len(points_table) <= OUTLIER_NEIGHBOURS:
+        return None
+    cloud = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(points_table))
+    _, keep = cloud.remove_statistical_outlier(nb_neighbors=OUTLIER_NEIGHBOURS, std_ratio=OUTLIER_STD)
+    return np.asarray(keep, dtype=int)
 
 
 def _groups_from_boxes(points_table: np.ndarray, boxes: list[Box]) -> tuple[list[Box], list[np.ndarray]]:
