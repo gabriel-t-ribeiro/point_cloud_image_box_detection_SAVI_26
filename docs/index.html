@@ -3,255 +3,590 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SAVIBoxes — Point-to-Surface Distance Visualizer</title>
-  <meta name="description" content="Interactive 2D visualization of unsigned point-to-surface distance used in SAVI Trabalho 1 nonlinear least-squares box fitting." />
+  <title>SAVIBoxes — boxes on a table from 8 RGB-D point clouds</title>
+  <meta name="description" content="SAVI Trabalho 1: registration, photometric correction, table detection, segmentation and least-squares box fitting, step by step with measured results and two interactive views." />
+  <script>
+    window.MathJax = { tex: { inlineMath: [["$", "$"], ["\\(", "\\)"]] } };
+  </script>
+  <script defer src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml.js"></script>
   <style>
     :root {
       color-scheme: light dark;
-      --bg: #f8fafc;
-      --surface: #ffffff;
-      --surface-alt: #f1f5f9;
-      --border: #cbd5e1;
-      --fg: #0f172a;
-      --muted: #475569;
-      --primary: #2563eb;
-      --warning: #d97706;
-      --success: #059669;
-      --error: #dc2626;
+      --bg: #f8fafc; --surface: #ffffff; --surface-alt: #f1f5f9; --border: #cbd5e1;
+      --fg: #0f172a; --muted: #475569; --primary: #2563eb; --warning: #d97706;
+      --success: #059669; --error: #dc2626; --covered: #94a3b8; --box: #b45309;
       --grid: rgba(100, 116, 139, 0.22);
     }
     @media (prefers-color-scheme: dark) {
       :root {
-        --bg: #0b1120;
-        --surface: #111827;
-        --surface-alt: #1e293b;
-        --border: #334155;
-        --fg: #f1f5f9;
-        --muted: #94a3b8;
-        --primary: #60a5fa;
-        --warning: #fbbf24;
-        --success: #34d399;
-        --error: #f87171;
+        --bg: #0b1120; --surface: #111827; --surface-alt: #1e293b; --border: #334155;
+        --fg: #f1f5f9; --muted: #94a3b8; --primary: #60a5fa; --warning: #fbbf24;
+        --success: #34d399; --error: #f87171; --covered: #475569; --box: #f59e0b;
         --grid: rgba(148, 163, 184, 0.18);
       }
     }
     * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: var(--bg);
-      color: var(--fg);
-      line-height: 1.5;
-    }
-    .container {
-      max-width: 960px;
-      margin: 0 auto;
-      padding: 2rem 1.25rem 3rem;
-    }
-    header {
-      margin-bottom: 1.5rem;
-      border-bottom: 1px solid var(--border);
-      padding-bottom: 1rem;
-    }
-    h1 {
-      margin: 0 0 0.4rem;
-      font-size: clamp(1.4rem, 2.5vw, 1.9rem);
-      letter-spacing: -0.02em;
-    }
-    .subtitle {
-      margin: 0;
-      color: var(--muted);
-      font-size: 0.95rem;
-    }
-    .card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 1rem;
-    }
-    .toolbar {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 0.75rem;
-      padding-bottom: 0.85rem;
-      margin-bottom: 1rem;
-      border-bottom: 1px solid var(--border);
-      font-size: 0.85rem;
-    }
-    .btn-group {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 0.45rem;
-    }
-    .btn {
-      appearance: none;
-      border: 1px solid var(--border);
-      background: var(--surface-alt);
-      color: var(--fg);
-      padding: 0.35rem 0.7rem;
-      border-radius: 6px;
-      font-size: 0.82rem;
-      cursor: pointer;
-      transition: border-color 0.15s ease;
-    }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+           background: var(--bg); color: var(--fg); line-height: 1.55; }
+    .container { max-width: 1000px; margin: 0 auto; padding: 2rem 1.25rem 3rem; }
+    header { margin-bottom: 1.2rem; }
+    h1 { margin: 0 0 0.4rem; font-size: clamp(1.4rem, 2.6vw, 2rem); letter-spacing: -0.02em; }
+    h2 { margin: 2.6rem 0 0.6rem; font-size: 1.4rem; letter-spacing: -0.01em; padding-top: 0.6rem; border-top: 1px solid var(--border); }
+    h2 .step { color: var(--muted); font-weight: 500; margin-right: 0.4rem; }
+    h3 { margin: 1.5rem 0 0.5rem; font-size: 1.08rem; }
+    h2, h3 { scroll-margin-top: 4.5rem; }
+    .subtitle { margin: 0; color: var(--muted); font-size: 0.95rem; }
+    nav { position: sticky; top: 0; z-index: 5; background: var(--bg); border-bottom: 1px solid var(--border);
+          padding: 0.5rem 0; margin-bottom: 0.5rem; font-size: 0.88rem; display: flex; flex-wrap: wrap; gap: 0.3rem 1.1rem; }
+    a { color: var(--primary); }
+    nav a { text-decoration: none; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 1rem 1.2rem; margin: 1rem 0; }
+    code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.86em; }
+    code { background: var(--surface-alt); padding: 0.1em 0.35em; border-radius: 4px; }
+    pre { background: var(--surface-alt); border: 1px solid var(--border); border-radius: 8px; padding: 0.8rem 1rem; overflow-x: auto; line-height: 1.45; }
+    pre code { background: none; padding: 0; }
+    .table-wrap { overflow-x: auto; margin: 0.8rem 0; }
+    table { border-collapse: collapse; width: 100%; font-size: 0.88rem; background: var(--surface); }
+    th, td { border: 1px solid var(--border); padding: 0.4rem 0.6rem; text-align: left; vertical-align: top; }
+    th { background: var(--surface-alt); font-weight: 600; }
+    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    .best { color: var(--success); font-weight: 600; }
+    .bad { color: var(--error); }
+    figure { margin: 1rem 0; }
+    figure img { width: 100%; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
+    figcaption { font-size: 0.85rem; color: var(--muted); margin-top: 0.3rem; }
+    .figs { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 0.8rem; }
+    .note { font-size: 0.86rem; color: var(--muted); }
+    ul, ol { padding-left: 1.3rem; }
+    li { margin: 0.25rem 0; }
+    details { margin: 0.8rem 0; }
+    summary { cursor: pointer; color: var(--primary); font-size: 0.9rem; }
+    .lead { font-size: 1.02rem; }
+    .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.6rem; margin-top: 0.8rem; }
+    .kpi { background: var(--surface-alt); border: 1px solid var(--border); border-radius: 8px; padding: 0.55rem 0.75rem; }
+    .kpi .v { font-size: 1.35rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .kpi .l { font-size: 0.78rem; color: var(--muted); }
+
+    /* interactive widgets */
+    .widget { background: var(--surface); border: 1px solid var(--primary); border-radius: 12px; padding: 1rem; margin: 1rem 0; }
+    .widget-title { font-weight: 700; margin-bottom: 0.6rem; }
+    .widget-title span { font-weight: 400; color: var(--muted); font-size: 0.85rem; margin-left: 0.4rem; }
+    .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; padding-bottom: 0.85rem;
+               margin-bottom: 1rem; border-bottom: 1px solid var(--border); font-size: 0.85rem; }
+    .btn { appearance: none; border: 1px solid var(--border); background: var(--surface-alt); color: var(--fg);
+           padding: 0.35rem 0.7rem; border-radius: 6px; font-size: 0.82rem; cursor: pointer; }
     .btn:hover { border-color: var(--primary); }
-    .toggle {
-      display: inline-flex;
-      align-items: center;
-      gap: 0.45rem;
-      color: var(--muted);
-      cursor: pointer;
-    }
-    .toggle input { accent-color: var(--primary); cursor: pointer; }
-    .grid {
-      display: grid;
-      grid-template-columns: 1.45fr 1fr;
-      gap: 1rem;
-      align-items: stretch;
-    }
-    @media (max-width: 720px) {
-      .grid { grid-template-columns: 1fr; }
-    }
-    canvas {
-      width: 100%;
-      height: 340px;
-      display: block;
-      border-radius: 8px;
-      border: 1px solid var(--border);
-      background: var(--bg);
-      cursor: grab;
-      touch-action: none;
-    }
-    canvas:active { cursor: grabbing; }
-    .caption {
-      margin-top: 0.45rem;
-      font-size: 0.8rem;
-      color: var(--muted);
-    }
-    .panel {
-      display: flex;
-      flex-direction: column;
-      gap: 0.75rem;
-      justify-content: space-between;
-      font-size: 0.85rem;
-    }
-    .subcard {
-      background: var(--surface-alt);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 0.75rem 0.9rem;
-    }
-    .row {
-      display: flex;
-      justify-content: space-between;
-      align-items: baseline;
-      gap: 0.5rem;
-    }
-    .row + .row { margin-top: 0.45rem; }
-    .divider {
-      border-top: 1px solid var(--border);
-      padding-top: 0.5rem;
-      margin-top: 0.5rem;
-    }
-    .mono {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-variant-numeric: tabular-nums;
-    }
-    .big-val {
-      font-size: 1.45rem;
-      font-weight: 700;
-    }
-    .badge {
-      padding: 0.15rem 0.5rem;
-      border-radius: 999px;
-      font-size: 0.75rem;
-      font-weight: 600;
-    }
-    .note {
-      font-size: 0.82rem;
-      color: var(--muted);
-      line-height: 1.45;
-    }
+    .toggle { display: inline-flex; align-items: center; gap: 0.4rem; color: var(--muted); cursor: pointer; }
+    .toggle input { accent-color: var(--primary); }
+    input[type=range] { width: 8rem; accent-color: var(--primary); vertical-align: middle; }
+    .wgrid { display: grid; grid-template-columns: 1.5fr 1fr; gap: 1rem; }
+    @media (max-width: 760px) { .wgrid { grid-template-columns: 1fr; } }
+    canvas { width: 100%; display: block; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); touch-action: none; }
+    #top { height: 360px; cursor: grab; }
+    #side { height: 140px; margin-top: 0.6rem; }
+    #dist-canvas { height: 320px; cursor: grab; }
+    .caption { margin-top: 0.35rem; font-size: 0.8rem; color: var(--muted); }
+    .panel { display: flex; flex-direction: column; gap: 0.7rem; font-size: 0.85rem; }
+    .subcard { background: var(--surface-alt); border: 1px solid var(--border); border-radius: 8px; padding: 0.7rem 0.85rem; }
+    .row { display: flex; justify-content: space-between; align-items: baseline; gap: 0.5rem; }
+    .row + .row { margin-top: 0.3rem; }
+    .divider { border-top: 1px solid var(--border); padding-top: 0.5rem; margin-top: 0.5rem; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; }
     .muted { color: var(--muted); }
+    .big { font-size: 1.25rem; font-weight: 700; }
+    .big-val { font-size: 1.45rem; font-weight: 700; }
+    .badge { padding: 0.15rem 0.5rem; border-radius: 999px; font-size: 0.75rem; font-weight: 600; }
+    .legend { display: flex; flex-wrap: wrap; gap: 0.3rem 0.9rem; font-size: 0.78rem; color: var(--muted); margin-top: 0.4rem; }
+    .sw { display: inline-block; width: 0.8rem; height: 0.8rem; border-radius: 2px; vertical-align: -0.1rem;
+          margin-right: 0.3rem; border: 1px solid var(--border); }
+    ol.cands { margin: 0.3rem 0 0; padding-left: 1.2rem; }
+    ol.cands li { margin: 0.25rem 0; }
+    .tag { font-weight: 700; }
+    .ok { color: var(--success); } .no { color: var(--error); }
   </style>
 </head>
 <body>
   <main class="container">
     <header>
-      <h1>SAVIBoxes — Unsigned Point-to-Surface Distance</h1>
-      <p class="subtitle">
-        Interactive intuition for how <code>scipy.optimize.least_squares</code> measures the distance from every 3D point to a candidate box's walls.
-      </p>
-      <p class="subtitle" style="margin-top:0.5rem">
-        <a href="how_it_works.html" style="color:var(--primary)">How our whole pipeline works →</a> registration, photometric correction, segmentation, bounding boxes and the least-squares fit, with results.
-      </p>
+      <h1>SAVIBoxes — boxes on a table from 8 RGB-D point clouds</h1>
+      <p class="subtitle">SAVI 2026/27, Trabalho 1. What <code>gw/main.py</code> does, in the order it does it, with the numbers we measured on the simulator scenes. Two steps have an interactive view.</p>
+      <div class="kpis">
+        <div class="kpi"><div class="v">2.7–4.4 mm</div><div class="l">camera pose error (mean, 5 scenes)</div></div>
+        <div class="kpi"><div class="v">36/36 + 24/24</div><div class="l">right table plane (assignment + stress scenes, 6 seeds each)</div></div>
+        <div class="kpi"><div class="v">0.97–0.98</div><div class="l">3D IoU of the boxes, levels 1–4 (level_4: 0.966)</div></div>
+        <div class="kpi"><div class="v">0.63</div><div class="l">level_3_aligned: two identical flush boxes, the seam cannot be seen</div></div>
+      </div>
     </header>
 
-    <section class="card" aria-label="Interactive distance visualizer">
+    <nav>
+      <a href="#part1">1 · Align the cameras</a>
+      <a href="#photometry">2 · Correct the colours</a>
+      <a href="#table">3 · Find the table</a>
+      <a href="#part2">4 · Separate the objects</a>
+      <a href="#bbox">5 · Fit the boxes</a>
+      <a href="#commands">Run it</a>
+    </nav>
+
+<pre><code>8 RGB-D point clouds
+  │
+  ├─ 1  registration.py   every camera aligned with camera 000                 (Part 1)
+  ├─ 2  photometry.py     every image's colours corrected to image 000         (extra)
+  ├─ 3  segmentation.py   the table plane and its frame                        (Part 2)
+  ├─ 4  segmentation.py   the objects on it, split by colour when needed       (Part 2)
+  └─ 5  bounding_box.py   a first box per object                               (Part 3)
+        optimization.py   least-squares fit of all the boxes  → result.json</code></pre>
+
+    <!-- ================================================================ 1 -->
+    <h2 id="part1"><span class="step">1</span>Align the cameras</h2>
+    <p>Every cloud is in the frame of the camera that took it. For each camera $i$ we look for $T_{0,i}$ (camera $i$ → camera 000):</p>
+    <ol>
+      <li><strong>Initial estimate:</strong> FPFH features + RANSAC against the neighbour $i-1$ (they overlap the most), chained: $T_{0,i} = T_{0,i-1}\,T_{i-1,i}$. RANSAC runs 5 times and every different answer is a candidate. The last camera is also matched against camera 000, where the ring of cameras closes.</li>
+      <li><strong>Refinement:</strong> point-to-plane ICP, coarse (4 cm) then fine (1 cm), against all the clouds already aligned; the candidate with the best fitness wins.</li>
+      <li><strong>3 refinement passes:</strong> every camera, camera 000 included, is aligned again against all the others, then every pose is re-expressed in the new camera-000 frame: $T_i \leftarrow T_0^{-1} T_i$.</li>
+    </ol>
+    <div class="table-wrap"><table>
+      <tr><th>Scene</th><th>Before the last two fixes</th><th>Now (mean over the cameras)</th></tr>
+      <tr><td>level_1</td><td>5.9 mm / 0.26°</td><td class="best">3.1 mm / 0.10°</td></tr>
+      <tr><td>level_2</td><td>7.1 mm / 0.40°</td><td class="best">3.0 mm / 0.16°</td></tr>
+      <tr><td>level_3_heights</td><td class="bad">100 mm (camera 007 lost)</td><td class="best">3.6 mm / 0.13°</td></tr>
+      <tr><td>level_3_stacked</td><td class="bad">120 mm (camera 007 lost)</td><td class="best">4.4 mm / 0.19°</td></tr>
+      <tr><td>level_4</td><td>8.3 mm / 0.36°</td><td class="best">2.7 mm / 0.08°</td></tr>
+    </table></div>
+    <p class="note">The fixes: in two scenes RANSAC 007 → 006 only gave ~1 m slides while 007 → 000 was right every time (hence the ring closure); and with camera 000 never refined, cameras 1–7 agreed with each other but the whole group stayed ~0.4° rotated with respect to 000.</p>
+
+    <!-- ================================================================ 2 -->
+    <h2 id="photometry"><span class="step">2</span>Correct the colours</h2>
+    <p>With automatic exposure (<code>--exposure_changes</code>) every image has its own gain and bias, the same for R, G and B: $c_i = s_i\,c + b_i$. We estimate every image <strong>relative to image 000</strong>, $c_i = s_{i0}\,c_0 + b_{i0}$, and correct it with $\hat c_i = (c_i - b_{i0}) / s_{i0}$:</p>
+    <ul>
+      <li><strong>Data:</strong> after the registration, two points of different cameras closer than 5 mm are the same surface (up to 3000 pairs per camera pair).</li>
+      <li><strong>Residual</strong> per pair and channel, image $j$ mapped into image $i$'s raw colours: $c_i - \big[\tfrac{s_{i0}}{s_{j0}}(c_j - b_{j0}) + b_{i0}\big]$. Comparing the <em>corrected</em> colours instead rewards a bigger $s$ (dividing by $s$ shrinks every difference). Image 000 is fixed at $s = 1, b = 0$, otherwise the solution is not unique.</li>
+    </ul>
+    <div class="table-wrap"><table>
+      <tr><th>level_4 with exposure changes</th><th>Points with no clear colour</th><th>Segmentation recall (3 boxes)</th><th>Box IoU</th></tr>
+      <tr><td>without correction</td><td class="bad">16.0 %</td><td>0.70 / 0.91 / 0.80</td><td class="num">0.953</td></tr>
+      <tr><td>with correction</td><td class="best">2.9 %</td><td class="best">0.92 / 0.91 / 0.91</td><td class="num">0.957</td></tr>
+    </table></div>
+    <p class="note">The correction mostly gives the segmentation its points back; the IoU hardly changes because the colour split uses chromaticity (which ignores the gain). On scenes without exposure changes it estimates $s \approx 1$, $b \approx 0$ and changes nothing.</p>
+    <details><summary>Estimated vs true gain and bias, per image</summary>
+    <div class="table-wrap"><table>
+      <tr><th>image</th><th class="num">s (ours)</th><th class="num">s (true)</th><th class="num">b (ours)</th><th class="num">b (true)</th></tr>
+      <tr><td>001</td><td class="num">1.025</td><td class="num">1.027</td><td class="num">+0.017</td><td class="num">+0.016</td></tr>
+      <tr><td>002</td><td class="num">0.779</td><td class="num">0.779</td><td class="num">+0.009</td><td class="num">+0.007</td></tr>
+      <tr><td>003</td><td class="num">0.933</td><td class="num">0.935</td><td class="num">−0.022</td><td class="num">−0.024</td></tr>
+      <tr><td>004</td><td class="num">0.917</td><td class="num">0.921</td><td class="num">−0.081</td><td class="num">−0.084</td></tr>
+      <tr><td>005</td><td class="num">0.979</td><td class="num">0.983</td><td class="num">−0.043</td><td class="num">−0.047</td></tr>
+      <tr><td>006</td><td class="num">0.968</td><td class="num">0.973</td><td class="num">−0.045</td><td class="num">−0.049</td></tr>
+      <tr><td>007</td><td class="num">1.129</td><td class="num">1.179</td><td class="num">+0.061</td><td class="num">+0.044</td></tr>
+    </table></div>
+    <p class="note">Image 007 only overlaps 006 and 000 on surfaces with a narrow range of colours, where a bigger $s$ with a smaller $b$ predicts almost the same colours, so $s$ and $b$ cannot be separated well — the corrected colours are still right.</p>
+    </details>
+
+    <!-- ================================================================ 3 -->
+    <h2 id="table"><span class="step">3</span>Find the table</h2>
+    <p class="lead">Everything after this step happens in the table's frame, so a wrong table breaks the whole run. The scene has many planes — floor, walls, furniture, box tops — and RANSAC (<code>segment_plane</code>) finds up to 12 of them. Which one is the table?</p>
+    <p>Our first rule was "the first big horizontal plane hit by camera 000's optical axis" (the floor is behind the table). It failed in two ways: a RANSAC plane slicing box walls and furniture at one height has enough scattered inliers to look big (once a 4.32 × 0.56 m band on level_4), and several boxes of the same height have tops that together look like a table, closer to the camera than the table. Now the floor (≥ 4 m²) is removed with a ±10 cm slab as soon as it is found, every horizontal candidate is refitted (least squares, SVD, on the biggest cluster of its inliers), and, closest to camera 000 first, the table is the first one that passes (<code>choose_table()</code>):</p>
+    <ol>
+      <li><strong>It is a table top:</strong> its points cover ≥ <code>MIN_TABLE_FILL</code> = 60 % of its rectangle (2 cm grid) and ≥ 0.25 m². The cameras cannot see the table under a box, so those cells are empty; <code>scipy.ndimage.binary_fill_holes</code> counts as covered every empty region enclosed by covered cells.</li>
+      <li><strong>It is the bottom of its stack:</strong> it does not <em>lie on</em> another table-shaped plane — its corners, written in that plane's frame ($T_{\text{lower}}^{-1}\,T_{\text{upper}}\,p$), are inside its rectangle (± 2 cm) and 2–60 cm above it.</li>
+      <li><strong>It is the whole surface:</strong> no bigger table-shaped plane is at its height (a plane tilted ~5° through a strip of the table is closer to the camera than the full table).</li>
+    </ol>
+
+    <div class="widget" aria-label="Interactive table plane choice">
+      <div class="widget-title">Try it<span>a synthetic 1.24 × 0.84 m table on the 2 cm grid; drag the boxes, double-click one to change its height (8 / 12 / 16 cm)</span></div>
       <div class="toolbar">
-        <div class="btn-group">
+        <span class="muted">Scenes:</span>
+        <button class="btn" type="button" data-preset="middle">big_boxes (middle)</button>
+        <button class="btn" type="button" data-preset="edge">big_boxes_edge (2 cm from the edges)</button>
+        <button class="btn" type="button" data-preset="mixed">level_2-like</button>
+        <label class="toggle"><input id="fill" type="checkbox" checked /> <code>FILL_HOLES</code></label>
+        <label class="toggle"><input id="stack" type="checkbox" checked /> stack rule</label>
+        <label class="toggle"><code>MIN_TABLE_FILL</code> <input id="minfill" type="range" min="30" max="95" step="5" value="60" />
+          <span id="minfill-val" class="mono">60%</span></label>
+      </div>
+      <div class="wgrid">
+        <div>
+          <canvas id="top"></canvas>
+          <div class="legend">
+            <span><span class="sw" style="background:var(--covered)"></span>table cell with points</span>
+            <span><span class="sw" style="background:var(--primary)"></span>hole filled</span>
+            <span><span class="sw" style="background:var(--bg)"></span>empty (open to the border)</span>
+            <span><span class="sw" style="background:var(--box)"></span>box (label = height)</span>
+          </div>
+          <canvas id="side"></canvas>
+          <div class="caption">Side view of the candidate planes. Try dragging a box of big_boxes_edge right against the table edge.</div>
+        </div>
+        <div class="panel">
+          <div class="subcard">
+            <div class="row"><span class="muted">Table coverage without filling</span><span id="cov-raw" class="mono">–</span></div>
+            <div class="row"><span class="muted">Table coverage with filling</span><span id="cov-fill" class="mono">–</span></div>
+            <div class="row" style="margin-top:0.5rem"><span class="muted">Chosen plane</span><span id="chosen" class="big">–</span></div>
+          </div>
+          <div class="subcard">
+            <div class="muted" style="font-weight:600">Candidates, closest to camera 000 first</div>
+            <ol id="cands" class="cands mono" style="font-size:0.8rem"></ol>
+          </div>
+          <div id="explain" class="subcard note"></div>
+        </div>
+      </div>
+      <p class="note" style="margin:0.6rem 0 0">Simplified: axis-aligned boxes, 3 % random empty cells away from the edge, candidates already refitted. Same thresholds as <code>gw/segmentation.py</code>.</p>
+    </div>
+
+    <h3>On the real point clouds</h3>
+    <p>Our stress scenes put four boxes of the same height on the table, so their tops form one big rectangle. Figures from <code>gw/segmentation_plots.py</code>:</p>
+    <figure><img src="assets/segmentation/big_boxes_candidates.png" alt="big_boxes: table plane candidates" /><figcaption>big_boxes (four 40 × 30 × 12 cm boxes): the four tops form a 0.87 × 0.69 m plane, 98 % covered and closer to camera 000 than the table — rejected because it lies on the table. Plane 2 is the table surface found twice.</figcaption></figure>
+    <figure><img src="assets/segmentation/big_boxes_coverage.png" alt="big_boxes: coverage grid" /><figcaption>The chosen table's coverage grid: 58 % without filling (it would fail the 60 % test), 99 % with the box footprints filled (blue).</figcaption></figure>
+    <details><summary>A harder case: big_boxes_edge</summary>
+    <figure><img src="assets/segmentation/big_boxes_edge_candidates.png" alt="big_boxes_edge: table plane candidates" /><figcaption>Boxes 2 cm from the table edges: two small planes rejected by area, and a plane tilted through the box tops and the table rejected by the stack rule.</figcaption></figure>
+    </details>
+    <p>Right table out of 6 RANSAC seeds, adding one fix at a time (clouds aggregated with the true poses, so registration does not count):</p>
+    <div class="table-wrap"><table>
+      <tr><th>Scene</th><th class="num">First rule</th><th class="num">+ coverage</th><th class="num">+ fill holes</th><th class="num">+ floor removal</th><th class="num">+ stack rule</th><th class="num">+ 12 planes (now)</th></tr>
+      <tr><td>levels 0–4 (6 scenes)</td><td class="num">36/36</td><td class="num">36/36</td><td class="num">36/36</td><td class="num">36/36</td><td class="num">36/36</td><td class="num best">36/36</td></tr>
+      <tr><td>big_boxes</td><td class="num bad">2/6 (4 crashes)</td><td class="num bad">0/6</td><td class="num">2/6</td><td class="num">2/6</td><td class="num best">6/6</td><td class="num best">6/6</td></tr>
+      <tr><td>big_boxes_edge</td><td class="num bad">0/6</td><td class="num bad">0/6</td><td class="num">5/6</td><td class="num">4/6</td><td class="num">4/6</td><td class="num best">6/6</td></tr>
+      <tr><td>big_boxes_flush</td><td class="num">–</td><td class="num">–</td><td class="num">–</td><td class="num bad">1/6</td><td class="num">5/6</td><td class="num best">6/6</td></tr>
+      <tr><td>tops_flush</td><td class="num">–</td><td class="num">–</td><td class="num">–</td><td class="num">6/6</td><td class="num">6/6</td><td class="num best">6/6</td></tr>
+    </table></div>
+    <p class="note">Coverage alone made big_boxes worse: the boxes hide half of the table, so the real table failed until the holes were filled. With 8 RANSAC planes the table was sometimes the 9th (walls, furniture and box tops take slots); 12 cost about 1 s more (3–4 s per segmentation). Checking for points <em>under</em> a plane did not work — the cameras see under the table rim and flying pixels fill the gap — so it is off (<code>BELOW_CHECK</code>).</p>
+    <p><strong>End to end on <code>stress_test3</code></strong> (8 boxes in stacks of 2–3, <code>--num_boxes 8</code>, 3 full runs of each version, estimated camera poses):</p>
+    <div class="table-wrap"><table>
+      <tr><th>Version</th><th class="num">Right table</th><th>Box IoU per run</th><th class="num">Mean IoU</th></tr>
+      <tr><td>before the fix (<code>e3d8c51</code>)</td><td class="num bad">1/3</td><td>0.965 · <span class="bad">0.089</span> (box tops chosen, 0.54 × 0.42 m) · <span class="bad">0.000</span> (a 4.34 × 0.55 m band chosen)</td><td class="num bad">0.351</td></tr>
+      <tr><td>now</td><td class="num best">3/3</td><td>0.963 · 0.959 · 0.967</td><td class="num best">0.963</td></tr>
+    </table></div>
+    <p class="note">The third run before the fix and the first one now had identical camera poses (3.59 mm / 0.192°): same input — wrong table and no boxes before, right table and 0.963 now. When the old code found the table its fit was just as good (0.965): the fitting code did not change.</p>
+
+    <!-- ================================================================ 4 -->
+    <h2 id="part2"><span class="step">4</span>Separate the objects</h2>
+    <ol>
+      <li><strong>Table frame:</strong> origin at the centre of the table top, z up, x along the long side (<code>cv2.minAreaRect</code>).</li>
+      <li><strong>Crop:</strong> the points more than 8 mm above the table and inside its limits.</li>
+      <li><strong>Euclidean clustering:</strong> DBSCAN (<code>cluster_dbscan</code>, eps 1.5 cm).</li>
+      <li><strong>Colour split (level 4):</strong> touching boxes of different colours form one cluster. In chromaticity $(r, g) = (R, G)/(R+G+B)$, which removes the brightness (top and sides of a box are lit differently), each colour is a peak of the 2D histogram: real colours hold 2–9 % of the cluster's points in their peak bin, the mixed colours at the seams 0.01 %, so a 0.3 % threshold separates them. Each point takes the nearest peak (if closer than 0.06) and each colour group is clustered again. A one-colour cluster is left as it is, so levels 1–3 do not change.</li>
+    </ol>
+    <p>Two touching boxes of the same colour stay one cluster. That is fine: the next step can split it.</p>
+
+    <!-- ================================================================ 5 -->
+    <h2 id="bbox"><span class="step">5</span>Fit the boxes</h2>
+    <h3>A first box per object</h3>
+    <p>The assignment's base method is Open3D's oriented bounding box (<code>--bbox open3d</code> / <code>open3d_minimal</code>). It <strong>encloses</strong> the points, so every face is set by the most extreme point: one flying pixel grows the box, and with PCA the axes follow how the points are spread, not the faces. Ours (<code>--bbox planes</code>, the default) builds the box <strong>from its faces</strong>, in the table frame, using every point's normal:</p>
+    <div class="table-wrap"><table>
+      <tr><th>Parameter</th><th>How</th><th>Points used</th></tr>
+      <tr><td>top</td><td>peak of the histogram of the heights (top 3 cm), then the median within 4 mm of it</td><td>vertical normal ($\lvert n_z\rvert &gt; 0.95$)</td></tr>
+      <tr><td>yaw</td><td>the walls' normals are at yaw + k·90°, so $\text{yaw} = \tfrac14 \arg\sum e^{4i\theta}$; a second pass drops normals more than 10° off</td><td>horizontal normal ($\lvert n_z\rvert &lt; 0.3$)</td></tr>
+      <tr><td>each wall</td><td>median position, along the wall's normal, of the points facing that way on that side</td><td>$\lvert n \cdot \text{axis}\rvert &gt; 0.8$</td></tr>
+      <tr><td>bottom</td><td>the table (0) if lower than 2 cm, otherwise the 1st percentile</td><td>all</td></tr>
+    </table></div>
+    <p>A median of a whole face barely moves with noise. This box is the <strong>initial estimate</strong> of the optimization. It fails only where one cluster holds several boxes (level 3).</p>
+
+    <h3 id="optimization">Least-squares fit of all the boxes</h3>
+    <p>Every box has 7 parameters in the table frame, $(x, y, z, \text{yaw}, L, W, H)$; all the boxes are fitted together with <code>scipy.optimize.least_squares</code> (<code>soft_l1</code>, scale 1 cm). The main residual is each point's <strong>distance to the surface</strong> of the box that explains it best — not to the solid box, or a box could swallow everything at zero cost:</p>
+
+    <div class="widget" aria-label="Interactive distance visualizer">
+      <div class="widget-title">Try it<span>drag the marble inside or outside a 20 × 12 cm box (seen from above)</span></div>
+      <div class="toolbar" style="justify-content:space-between">
+        <div style="display:flex;gap:0.45rem;flex-wrap:wrap;align-items:center">
           <span class="muted">Jump to:</span>
           <button id="btn-out" class="btn" type="button">Outside corner</button>
           <button id="btn-in" class="btn" type="button">Inside box</button>
           <button id="btn-on" class="btn" type="button">On wall (0 cm)</button>
         </div>
-        <label class="toggle">
-          <input id="solid-toggle" type="checkbox" />
-          <span>Broken "solid box" (delete Part B)</span>
-        </label>
+        <label class="toggle"><input id="solid-toggle" type="checkbox" /> <span>Broken "solid box" (delete Part B)</span></label>
       </div>
-
-      <div class="grid">
-        <div>
-          <canvas id="canvas"></canvas>
-          <div class="caption">Drag the marble anywhere inside or outside the 20 × 12 cm box.</div>
-        </div>
-
+      <div class="wgrid">
+        <div><canvas id="dist-canvas"></canvas></div>
         <div class="panel">
           <div class="subcard">
-            <div class="row">
-              <span class="muted">Marble location</span>
-              <span id="badge-loc" class="badge">OUTSIDE</span>
-            </div>
-            <div class="row divider">
-              <span class="muted">Tape-measure distance <code class="mono">D</code></span>
-              <span id="val-total" class="mono big-val">5.0 cm</span>
-            </div>
+            <div class="row"><span class="muted">Marble location</span><span id="badge-loc" class="badge">OUTSIDE</span></div>
+            <div class="row divider"><span class="muted">Distance <code class="mono">D</code></span><span id="val-total" class="mono big-val">5.0 cm</span></div>
           </div>
-
           <div class="subcard mono">
-            <div class="muted" style="font-family: inherit; font-weight: 600; margin-bottom: 0.4rem;">Step-by-step numbers</div>
-            <div class="row">
-              <span class="muted">dx = |qx| - 10 cm</span>
-              <span id="val-dx">+3.0 cm</span>
-            </div>
-            <div class="row">
-              <span class="muted">dy = |qy| - 6 cm</span>
-              <span id="val-dy">+4.0 cm</span>
-            </div>
-            <div class="row divider">
-              <span class="muted">Part A (outside)</span>
-              <span id="val-part-a">5.0 cm</span>
-            </div>
-            <div class="row">
-              <span class="muted">Part B (inside)</span>
-              <span id="val-part-b">0.0 cm</span>
-            </div>
+            <div class="row"><span class="muted">dx = |qx| − 10 cm</span><span id="val-dx">+3.0 cm</span></div>
+            <div class="row"><span class="muted">dy = |qy| − 6 cm</span><span id="val-dy">+4.0 cm</span></div>
+            <div class="row divider"><span class="muted">Part A (outside)</span><span id="val-part-a">5.0 cm</span></div>
+            <div class="row"><span class="muted">Part B (inside)</span><span id="val-part-b">0.0 cm</span></div>
           </div>
-
-          <div id="explain-note" class="subcard note">
-            Outside the box: Part A measures straight to the nearest cardboard corner or wall.
-          </div>
+          <div id="explain-note" class="subcard note"></div>
         </div>
       </div>
-    </section>
+      <p class="note" style="margin:0.6rem 0 0">$D = \lVert \max(d, 0)\rVert + \lvert\min(\max_k d_k, 0)\rvert$ with $d = \lvert q\rvert - \text{half size}$, $q$ the point in the box frame. Part A is the distance from outside, Part B from inside.</p>
+    </div>
+
+    <p>The other residuals:</p>
+    <ol>
+      <li><strong>Face support (box → points):</strong> 6×6 samples on every face that can be seen should have a point near them. Without it a box grows over empty space for free: on level_4 three thin slabs covering the whole footprint won (IoU 0.142).</li>
+      <li><strong>Overlap:</strong> the penetration depth between every two boxes (separating axis theorem).</li>
+      <li><strong>Size:</strong> a small pull on $L + W$.</li>
+      <li><strong>Colour (level 4):</strong> a point pays $\tfrac{\sigma_g}{\sigma_c}\,\lVert c - c_k\rVert$ for a colour different from its box's ($\sigma_g = 2$ mm, $\sigma_c = 0.15$): a full mismatch costs like 6 mm, enough to place the seam between two flush boxes, too little to pull a point off the surface it is on.</li>
+    </ol>
+    <p><strong>Split search:</strong> when a cluster has fewer boxes than <code>--num_boxes</code>, boxes are added one at a time; each time a few candidates are tried (a new box on the unexplained points, trimming, splitting a box in two horizontally or in height), each fitted on a 12 000-point sample, and the one with the lowest cost wins. The winner is then refined with all the points.</p>
+    <div class="figs">
+      <figure><img src="assets/optimization/level_3_heights_1_start.png" alt="level_3_heights: start" /><figcaption>level_3_heights — start: one box over the merged cluster</figcaption></figure>
+      <figure><img src="assets/optimization/level_3_heights_2_split_search.png" alt="level_3_heights: split search" /><figcaption>split search: trying two boxes</figcaption></figure>
+      <figure><img src="assets/optimization/level_3_heights_3_final.png" alt="level_3_heights: final" /><figcaption>final fit (green = ours, red = true)</figcaption></figure>
+    </div>
+    <figure><img src="assets/optimization/level_3_heights_4_cost.png" alt="level_3_heights cost per iteration" /><figcaption>level_3_heights: cost per point of every fit (each fit's cost divided by the number of points it used). One box cannot explain the cluster (purple); six split candidates are fitted on a 12 000-point sample, the two that cut it in the right place reach ~1.3·10⁻⁶, and the lowest wins (green); the final fit refines it on a 60 000-point sample, then polishes it on all the points (blue; dotted across the dashed line where the points change, so the small jump there is a different average, not a worse fit).</figcaption></figure>
+
+    <h3>The whole fit on stress_test3</h3>
+    <figure><img src="assets/optimization/stress_test3_fit.gif" alt="stress_test3: boxes during the optimization" loading="lazy" /><figcaption>stress_test3 (8 boxes in 4 clusters, <code>--num_boxes 8</code>): every cluster gets one box, then the split search adds boxes one at a time to the clusters that need them (each candidate fit is shown, the rejected ones too), and the final fit refines all 8 together — mean IoU 0.967. Green = fit, red = true; 150 of the 498 iterations. Made with <code>./evaluate.py --scene scenes/stress_test3 --gif …</code>.</figcaption></figure>
+
+    <h3>Results (3D IoU, same segmentation and camera poses)</h3>
+    <div class="table-wrap"><table>
+      <tr><th>Scene</th><th class="num">Open3D OBB</th><th class="num">Open3D minimal OBB</th><th class="num">Ours (planes)</th><th class="num">Least squares</th></tr>
+      <tr><td>level_1</td><td class="num">0.707</td><td class="num">0.902</td><td class="num best">0.977</td><td class="num best">0.977</td></tr>
+      <tr><td>level_2</td><td class="num">0.603</td><td class="num">0.886</td><td class="num best">0.985</td><td class="num">0.984</td></tr>
+      <tr><td>level_3_aligned</td><td class="num">0.271</td><td class="num">0.312</td><td class="num">0.336</td><td class="num best">0.632</td></tr>
+      <tr><td>level_3_heights</td><td class="num">0.278</td><td class="num">0.303</td><td class="num">0.484</td><td class="num best">0.976</td></tr>
+      <tr><td>level_3_rotated</td><td class="num">0.190</td><td class="num">0.201</td><td class="num">0.279</td><td class="num best">0.977</td></tr>
+      <tr><td>level_3_widths</td><td class="num">0.224</td><td class="num">0.284</td><td class="num">0.309</td><td class="num best">0.967</td></tr>
+      <tr><td>level_3_stacked</td><td class="num">0.601</td><td class="num">0.898</td><td class="num best">0.974</td><td class="num">0.972</td></tr>
+      <tr><td>level_4</td><td class="num">0.498</td><td class="num">0.894</td><td class="num">0.913</td><td class="num best">0.966</td></tr>
+    </table></div>
+    <ul>
+      <li>Levels 1–2: one box per cluster and clean faces — our planes box is already as good as the fit; both beat the assignment's box by 0.07–0.38.</li>
+      <li>Level 3: one cluster holds two boxes, so every bounding box fails; only the least-squares split recovers them.</li>
+      <li>level_3_aligned (same colour, same width and height, flush) cannot be solved: any split explains the points equally well.</li>
+    </ul>
+    <details open><summary>Level 4 with wrong colours: colour in the objective vs splitting by colour first</summary>
+    <p>How much does each approach rely on the colours being right? Before the segmentation we give a fraction of the points above the table — 0 %, 10 %, 20 % or 30 % — the colour of <em>another</em> box (a stress test, harsher than the simulator's colour noise), then run the whole pipeline and measure the 3D IoU. Green = best in its column.</p>
+    <div class="table-wrap"><table>
+      <tr><th>Points given another box's colour →</th><th class="num">0 % (the real scene)</th><th class="num">10 %</th><th class="num">20 % (stress)</th><th class="num">30 % (stress)</th></tr>
+      <tr><td>1. split by colour → bounding box</td><td class="num">0.913</td><td class="num">0.919</td><td class="num best">0.819</td><td class="num best">0.463</td></tr>
+      <tr><td>2. split by colour → fit each box (fixed association)</td><td class="num best">0.966</td><td class="num">0.963</td><td class="num">0.640</td><td class="num bad">0.243</td></tr>
+      <tr><td>3. colour in the objective (ours)</td><td class="num best">0.966</td><td class="num best">0.966</td><td class="num">0.642</td><td class="num">0.462</td></tr>
+      <tr><td>geometry only</td><td class="num">0.959</td><td class="num">0.959</td><td class="num">0.561</td><td class="num bad">0.253</td></tr>
+    </table></div>
+    <p><strong>Why we keep approach 3:</strong> approach 1 only wins at 20–30 % wrong colours, far more than the scenes have (after the photometric correction 2.9 % of the points have no clear colour, and most of those are at the seams). Where the colours are right it loses 0.05 IoU (0.913 vs 0.966), and when two touching boxes have the same colour (level_3 side by side) a bounding box cannot split them at all (0.28–0.48). At 20–30 % what fails in approaches 2 and 3 is their <em>start</em> — the colour groups — not the fit: started from clean boxes, approach 3 still reaches 0.965.</p>
+    <p><strong>Conclusion:</strong> the segmentation by colour assumes that most points have their box's real hue. It holds up to 10 % wrong colours with no loss (0.966) and fails above about 20 %, because the starting boxes are wrong, not because of the fit. The simulator's scenes are far below that: after the photometric correction 2.9 % of the points have no clear colour, mostly at the seams between boxes.</p>
+    <div class="figs">
+      <figure><img src="assets/optimization/level_4_1_start.png" alt="level_4: start" /><figcaption>level_4 — start: boxes from the colour groups</figcaption></figure>
+      <figure><img src="assets/optimization/level_4_2_final.png" alt="level_4: final" /><figcaption>level_4 — final fit</figcaption></figure>
+    </div>
+    <figure><img src="assets/optimization/level_4_3_cost.png" alt="level_4 cost per iteration" /><figcaption>level_4: a single fit (the colour groups already give the 3 boxes) on a 60 000-point sample, converged in about 6 iterations, then 2 polish iterations on all the points (after the dashed line).</figcaption></figure>
+    </details>
+
+    <!-- ================================================================ run -->
+    <h2 id="commands">Run it</h2>
+<pre><code>cd gw
+./main.py --scene scenes/level_4 --num_boxes 3                     # writes result.json (+ optimization_trace.json)
+./main.py --scene scenes/level_4 --num_boxes 3 --show              # all the 3D windows
+./main.py --scene scenes/level_3_heights --num_boxes 2 --show_optimization   # boxes moving + cost plot
+./main.py --scene scenes/level_3_heights --num_boxes 2 --save_plots          # optimization_cost.png, no windows
+./main.py --scene scenes/level_1 --num_boxes 1 --bbox open3d       # the assignment's base method
+./evaluate.py --scene scenes/level_4 --eval_segmentation           # errors against ground_truth.json
+./segmentation_plots.py --scene scenes/level_4 --poses true        # the table-plane figures</code></pre>
   </main>
 
   <script>
-    const canvas = document.getElementById("canvas");
+  // ---------------------------------------------------------------- table-plane widget
+  (() => {
+    const CELL = 0.02, TL = 1.24, TW = 0.84, NX = Math.round(TL / CELL), NY = Math.round(TW / CELL);
+    const MIN_TABLE_AREA = 0.25, STACK_MARGIN = 0.02, STACK_MIN_HEIGHT = 0.02, MAX_HEIGHT = 0.6;
+    const HEIGHTS = [0.08, 0.12, 0.16];
+    const VIEW_X = 0.72, VIEW_Y = 0.5;          // half extent of the top view (m)
+
+    const PRESETS = {
+      middle: [[-0.22, -0.17, 0.4, 0.3, 0.12], [-0.22, 0.17, 0.4, 0.3, 0.12], [0.22, -0.17, 0.4, 0.3, 0.12], [0.22, 0.17, 0.4, 0.3, 0.12]],
+      edge:   [[-0.375, -0.225, 0.45, 0.35, 0.12], [-0.375, 0.225, 0.45, 0.35, 0.12], [0.375, -0.225, 0.45, 0.35, 0.12], [0.375, 0.225, 0.45, 0.35, 0.12]],
+      mixed:  [[-0.3, 0.1, 0.2, 0.15, 0.08], [0.0, -0.15, 0.25, 0.2, 0.12], [0.3, 0.12, 0.18, 0.18, 0.16]],
+    };
+    let boxes = [];
+    function loadPreset(name) { boxes = PRESETS[name].map(([x, y, l, w, h]) => ({ x, y, l, w, h })); draw(); }
+
+    // Fixed noise: 3 % of the inner table cells have no points (same every time). Not on the 2 outer rows: in the
+    // real scenes (2 mm aggregated cloud) a 2 cm strip of table along the edge is complete.
+    const dropout = new Uint8Array(NX * NY);
+    let seed = 7;
+    for (let i = 0; i < NX; i++) for (let j = 0; j < NY; j++) {
+      seed = (seed * 16807) % 2147483647;
+      dropout[i * NY + j] = i > 1 && j > 1 && i < NX - 2 && j < NY - 2 && seed / 2147483647 < 0.03;
+    }
+
+    const $ = (id) => document.getElementById(id);
+    const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+    const under = (b, x, y) => Math.abs(x - b.x) < b.l / 2 && Math.abs(y - b.y) < b.w / 2;
+
+    // binary_fill_holes: an empty cell stays empty only if it connects to the grid border (4-neighbours)
+    function fillHoles(mask, nx, ny) {
+      const outside = new Uint8Array(nx * ny), stack = [];
+      for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++)
+        if ((i === 0 || j === 0 || i === nx - 1 || j === ny - 1) && !mask[i * ny + j]) { outside[i * ny + j] = 1; stack.push([i, j]); }
+      while (stack.length) {
+        const [i, j] = stack.pop();
+        for (const [a, b] of [[i + 1, j], [i - 1, j], [i, j + 1], [i, j - 1]]) {
+          if (a < 0 || b < 0 || a >= nx || b >= ny) continue;
+          const k = a * ny + b;
+          if (!mask[k] && !outside[k]) { outside[k] = 1; stack.push([a, b]); }
+        }
+      }
+      return mask.map((v, k) => (v || !outside[k] ? 1 : 0));
+    }
+
+    // A candidate plane: rectangle [x0, x1] x [y0, y1] at height h, covered where `covers(x, y)`
+    function measure(x0, x1, y0, y1, covers, fill) {
+      const nx = Math.max(1, Math.ceil((x1 - x0) / CELL - 1e-9)), ny = Math.max(1, Math.ceil((y1 - y0) / CELL - 1e-9));
+      let raw = new Uint8Array(nx * ny);
+      for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++)
+        raw[i * ny + j] = covers(x0 + (i + 0.5) * CELL, y0 + (j + 0.5) * CELL, i, j) ? 1 : 0;
+      const mask = fill ? fillHoles(raw, nx, ny) : raw;
+      const area = mask.reduce((s, v) => s + v, 0) * CELL * CELL;
+      return { raw, mask, nx, ny, area, coverage: area / ((x1 - x0) * (y1 - y0)) };
+    }
+
+    function candidates() {
+      const fill = $("fill").checked, minFill = $("minfill").value / 100;
+      const table = { name: "table", h: 0, x0: -TL / 2, x1: TL / 2, y0: -TW / 2, y1: TW / 2 };
+      Object.assign(table, measure(table.x0, table.x1, table.y0, table.y1,
+        (x, y, i, j) => !dropout[i * NY + j] && !boxes.some((b) => under(b, x, y)), fill));
+      const list = [table];
+      for (const h of [...new Set(boxes.map((b) => b.h))]) {          // boxes of the same height: one plane of tops
+        const g = boxes.filter((b) => b.h === h);
+        const c = { name: `box tops at ${Math.round(h * 100)} cm`, h,
+                    x0: Math.min(...g.map((b) => b.x - b.l / 2)), x1: Math.max(...g.map((b) => b.x + b.l / 2)),
+                    y0: Math.min(...g.map((b) => b.y - b.w / 2)), y1: Math.max(...g.map((b) => b.y + b.w / 2)) };
+        Object.assign(c, measure(c.x0, c.x1, c.y0, c.y1, (x, y) => g.some((b) => under(b, x, y)), fill));
+        list.push(c);
+      }
+      for (const c of list) c.shaped = c.coverage >= minFill && c.area >= MIN_TABLE_AREA;
+      list.sort((a, b) => b.h - a.h);                                 // closest to camera 0 (highest) first
+      return { list, table, minFill };
+    }
+
+    function liesOn(p, q) {
+      const inside = p.x0 >= q.x0 - STACK_MARGIN && p.x1 <= q.x1 + STACK_MARGIN && p.y0 >= q.y0 - STACK_MARGIN && p.y1 <= q.y1 + STACK_MARGIN;
+      const dz = p.h - q.h;
+      return inside && dz > STACK_MIN_HEIGHT && dz < MAX_HEIGHT;
+    }
+
+    function decide({ list, minFill }) {
+      const shaped = list.filter((c) => c.shaped), stack = $("stack").checked;
+      let chosen = null;
+      for (const c of list) {
+        if (c.area < MIN_TABLE_AREA) c.why = `too small: ${c.area.toFixed(2)} m² < 0.25`;
+        else if (!c.shaped) c.why = `not a table top: ${Math.round(100 * c.coverage)}% < ${Math.round(100 * minFill)}%`;
+        else if (stack && shaped.some((q) => q !== c && liesOn(c, q))) c.why = "lies on a lower table-shaped plane: box tops";
+        else { c.why = "chosen"; chosen = c; break; }
+      }
+      list.forEach((c) => { if (!c.why || (chosen && list.indexOf(c) > list.indexOf(chosen))) c.why = "not checked (table found first)"; });
+      let fallback = false;
+      if (!chosen) { chosen = list.reduce((a, b) => (b.coverage > a.coverage ? b : a)); fallback = true; }
+      return { chosen, fallback };
+    }
+
+    // ---------------------------------------------------------------- drawing
+    function setup(canvas) {
+      const dpr = window.devicePixelRatio || 1, r = canvas.getBoundingClientRect();
+      canvas.width = Math.round(r.width * dpr); canvas.height = Math.round(r.height * dpr);
+      const ctx = canvas.getContext("2d"); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      return [ctx, r.width, r.height];
+    }
+    let toPx, toM;
+
+    function draw() {
+      $("minfill-val").textContent = `${$("minfill").value}%`;
+      const cands = candidates(), { chosen, fallback } = decide(cands), t = cands.table;
+
+      const [ctx, w, h] = setup($("top"));
+      const s = Math.min(w / (2 * VIEW_X), h / (2 * VIEW_Y));
+      toPx = (x, y) => [w / 2 + x * s, h / 2 - y * s];
+      toM = (px, py) => [(px - w / 2) / s, (h / 2 - py) / s];
+      ctx.clearRect(0, 0, w, h);
+      for (let i = 0; i < t.nx; i++) for (let j = 0; j < t.ny; j++) {
+        const k = i * t.ny + j;
+        if (!t.mask[k]) continue;
+        ctx.fillStyle = t.raw[k] ? css("--covered") : css("--primary");
+        const [px, py] = toPx(t.x0 + i * CELL, t.y0 + (j + 1) * CELL);
+        ctx.fillRect(px, py, CELL * s + 0.5, CELL * s + 0.5);
+      }
+      ctx.strokeStyle = css("--fg"); ctx.lineWidth = 1.5;
+      let [a, b] = toPx(-TL / 2, TW / 2); ctx.strokeRect(a, b, TL * s, TW * s);
+      ctx.font = "bold 12px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      for (const bx of boxes) {
+        const [px, py] = toPx(bx.x - bx.l / 2, bx.y + bx.w / 2);
+        ctx.globalAlpha = 0.12; ctx.fillStyle = css("--box"); ctx.fillRect(px, py, bx.l * s, bx.w * s);
+        ctx.globalAlpha = 1; ctx.strokeStyle = css("--box"); ctx.lineWidth = 3; ctx.strokeRect(px, py, bx.l * s, bx.w * s);
+        ctx.fillStyle = css("--fg"); ctx.fillText(`${Math.round(bx.h * 100)} cm`, ...toPx(bx.x, bx.y));
+      }
+      // outline of the chosen plane
+      ctx.setLineDash([6, 4]); ctx.lineWidth = 2.5;
+      ctx.strokeStyle = chosen.name === "table" && !fallback ? css("--success") : css("--error");
+      [a, b] = toPx(chosen.x0, chosen.y1); ctx.strokeRect(a - 3, b - 3, (chosen.x1 - chosen.x0) * s + 6, (chosen.y1 - chosen.y0) * s + 6);
+      ctx.setLineDash([]);
+
+      drawSide(cands.list, chosen, fallback);
+
+      $("cov-raw").textContent = `${Math.round(100 * measure(t.x0, t.x1, t.y0, t.y1, (x, y, i, j) => t.raw[i * t.ny + j], false).coverage)}%`;
+      $("cov-fill").textContent = `${Math.round(100 * measure(t.x0, t.x1, t.y0, t.y1, (x, y, i, j) => t.raw[i * t.ny + j], true).coverage)}%`;
+      const good = chosen.name === "table" && !fallback;
+      $("chosen").innerHTML = `<span class="${good ? "ok" : "no"}">${good ? "✓ table" : (fallback ? "⚠ fallback: " : "✗ ") + (good ? "" : chosen.name)}</span>`;
+      $("cands").innerHTML = cands.list.map((c) => {
+        const cls = c.why === "chosen" ? "ok" : c.why.startsWith("not checked") ? "muted" : "no";
+        return `<li><span class="tag">${c.name}</span> ${(c.x1 - c.x0).toFixed(2)} × ${(c.y1 - c.y0).toFixed(2)} m, ` +
+               `${Math.round(100 * c.coverage)}% covered — <span class="${cls}">${c.why}</span></li>`;
+      }).join("");
+      $("explain").innerHTML = explain(cands, chosen, fallback);
+    }
+
+    function drawSide(list, chosen, fallback) {
+      const [ctx, w, h] = setup($("side"));
+      const sx = w / (2 * VIEW_X), zmin = -0.04, zmax = 0.22, sz = h / (zmax - zmin);
+      const P = (x, z) => [w / 2 + x * sx, h - (z - zmin) * sz];
+      ctx.clearRect(0, 0, w, h);
+      ctx.fillStyle = css("--muted"); ctx.globalAlpha = 0.25;
+      for (const b of boxes) { const [a, c] = P(b.x - b.l / 2, b.h); ctx.fillRect(a, c, b.l * sx, b.h * sz); }
+      ctx.globalAlpha = 1; ctx.font = "11px sans-serif"; ctx.textBaseline = "bottom";
+      list.forEach((c, k) => {
+        const ok = c === chosen && c.name === "table" && !fallback;
+        ctx.strokeStyle = c === chosen ? (ok ? css("--success") : css("--error")) : (c.why.startsWith("not checked") ? css("--muted") : css("--warning"));
+        ctx.lineWidth = c === chosen ? 4 : 2.5;
+        const [a, z] = P(c.x0, c.h), [e] = P(c.x1, c.h);
+        ctx.beginPath(); ctx.moveTo(a, z); ctx.lineTo(e, z); ctx.stroke();
+        ctx.fillStyle = css("--fg"); ctx.textAlign = "left";
+        ctx.fillText(`${k + 1}. ${c.name}`, a + 4, z - 4);
+      });
+    }
+
+    function explain({ table, minFill }, chosen, fallback) {
+      const fill = $("fill").checked, stack = $("stack").checked;
+      if (fallback) return "No candidate passed every test, so <code>choose_table</code> prints a WARNING and uses the most covered plane. " +
+        (fill ? "Boxes that reach the table edge leave open notches: <code>binary_fill_holes</code> cannot fill a hole that touches the border." :
+                "Turn <code>FILL_HOLES</code> on: the footprints of the boxes are holes in the table, and filling them gives the table its area back.");
+      if (chosen.name !== "table") return stack
+        ? "The table failed the coverage test, so it is not table-shaped and the box tops have no table under them to \"lie on\"."
+        : "Without the stack rule the first table-shaped plane hit by camera 0's axis wins, and box tops of the same height are closer than the table. " +
+          "Turn the stack rule on: the box tops lie 2–60 cm above a table-shaped plane, so they are rejected.";
+      const pct = Math.round(100 * table.coverage);
+      return fill && table.raw.reduce((s, v) => s + v, 0) * CELL * CELL / (TL * TW) < minFill
+        ? `Without filling the table would fail (${$("cov-raw").textContent} < ${Math.round(100 * minFill)}%): the blue cells are the box footprints, enclosed by table, that <code>binary_fill_holes</code> counts as covered (${pct}%).`
+        : `The table is the lowest table-shaped plane and covers ${pct}% of its rectangle.`;
+    }
+
+    // ---------------------------------------------------------------- interaction
+    let drag = null;
+    const topCanvas = $("top");
+    const hit = (e) => { const r = topCanvas.getBoundingClientRect(); const [x, y] = toM(e.clientX - r.left, e.clientY - r.top);
+                         return [x, y, [...boxes].reverse().find((b) => under(b, x, y))]; };
+    topCanvas.addEventListener("pointerdown", (e) => { const [x, y, b] = hit(e); if (b) { drag = { b, dx: b.x - x, dy: b.y - y }; topCanvas.setPointerCapture(e.pointerId); } });
+    topCanvas.addEventListener("pointermove", (e) => {
+      if (!drag) return;
+      const [x, y] = hit(e), b = drag.b, snap = (v) => Math.round(v * 100) / 100;
+      b.x = snap(Math.max(-TL / 2 + b.l / 2, Math.min(TL / 2 - b.l / 2, x + drag.dx)));
+      b.y = snap(Math.max(-TW / 2 + b.w / 2, Math.min(TW / 2 - b.w / 2, y + drag.dy)));
+      draw();
+    });
+    topCanvas.addEventListener("pointerup", () => { drag = null; });
+    topCanvas.addEventListener("dblclick", (e) => { const b = hit(e)[2]; if (b) { b.h = HEIGHTS[(HEIGHTS.indexOf(b.h) + 1) % HEIGHTS.length]; draw(); } });
+    document.querySelectorAll("[data-preset]").forEach((btn) => btn.addEventListener("click", () => loadPreset(btn.dataset.preset)));
+    ["fill", "stack", "minfill"].forEach((id) => $(id).addEventListener("input", draw));
+    window.addEventListener("resize", draw);
+    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", draw);
+    loadPreset("middle");
+  
+  })();
+
+  // ---------------------------------------------------------------- distance widget
+  (() => {
+    const canvas = document.getElementById("dist-canvas");
     const ctx = canvas.getContext("2d");
 
     const HX = 10.0;
@@ -456,6 +791,8 @@
     window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", draw);
 
     draw();
+  
+  })();
   </script>
 </body>
 </html>

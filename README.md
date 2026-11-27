@@ -13,6 +13,7 @@ Trabalho1/           our code
     registration.py      Part 1 – align the cameras (FPFH + RANSAC + ICP)
     registration_custom.py   Dinis's hand-written RANSAC, for comparison
     segmentation.py      Part 2 – table plane, table frame, objects on the table
+    segmentation_plots.py    figures of the table-plane choice (docs/assets/segmentation/)
     bounding_box.py      Part 3 – base method: z-up bounding box per object
     evaluation.py        errors against ground_truth.json
     requirements.txt
@@ -106,6 +107,44 @@ The parameters are at the top of each module, with a comment saying what they do
 | Bounding box 3D IoU | 0.903 | 0.879 |
 
 Still to do: the main Part 3 method (fitting with `scipy.optimize.least_squares`), levels 3 and 4, and the robustness items in the GitHub issues.
+
+### Table plane detection (Part 2)
+
+The table is the first horizontal plane, closest to camera 000 first, that (after the SVD refit) covers ≥ 60 % of its
+rectangle on a 2 cm grid (`MIN_TABLE_FILL`, with the box footprints filled by `scipy.ndimage.binary_fill_holes`),
+has ≥ 0.25 m², and does not lie on another table-shaped plane (stack rule: box tops are 2–60 cm above the table and
+inside its rectangle). The floor (≥ 4 m²) is removed with a ±10 cm slab, and RANSAC looks for up to 12 planes.
+
+Right table out of 6 RANSAC seeds (clouds aggregated with the true poses):
+
+| Scene | Before | + coverage | + fill holes | + floor removal | + stack rule, 8 planes | + 12 planes (now) |
+|---|---|---|---|---|---|---|
+| levels 0–4 (6 scenes) | 36/36 | 36/36 | 36/36 | 36/36 | 36/36 | **36/36** |
+| big_boxes | 2/6 (4 crashes) | 0/6 | 2/6 | 2/6 | 6/6 | **6/6** |
+| big_boxes_edge | 0/6 | 0/6 | 5/6 | 4/6 | 4/6 | **6/6** |
+| big_boxes_flush | – | – | – | 1/6 | 5/6 | **6/6** |
+| tops_flush | – | – | – | 6/6 | 6/6 | **6/6** |
+
+The `big_boxes*` and `tops_flush` scenes are stress tests: four boxes of the same height whose tops together look
+like a table. Checking for points under a plane (`BELOW_CHECK`) did not separate tables from box tops (41 % vs
+38–50 % of cells), so it is off.
+
+End to end on `stress_test3` (8 boxes, stacks of 2–3; `--num_boxes 8`, 3 runs of each version, estimated camera poses):
+
+| Version | Right table | Box IoU per run | Mean IoU |
+|---|---|---|---|
+| before the fix (`e3d8c51`) | 1/3 | 0.965, 0.089 (box tops chosen, 0.54 × 0.42 m), 0.000 (a 4.34 × 0.55 m band chosen) | 0.351 |
+| now | 3/3 | 0.963, 0.959, 0.967 | 0.963 |
+
+The third run before the fix and the first one now had identical camera poses (3.59 mm / 0.192°): same input, wrong
+table and no boxes before, right table and 0.963 now. When the old code found the table its fit was as good (0.965):
+the fitting code did not change.
+
+![big_boxes: candidate planes](docs/assets/segmentation/big_boxes_candidates.png)
+![big_boxes: coverage grid without / with hole filling](docs/assets/segmentation/big_boxes_coverage.png)
+
+Regenerate with `./segmentation_plots.py --scene <scene> --poses true --seed 0 --output_dir ../docs/assets/segmentation`
+(from `gw/`). Interactive version: section 3 of the GitHub Pages site ([`docs/index.html`](docs/index.html#table)).
 
 ## Getting the professor's updates
 
