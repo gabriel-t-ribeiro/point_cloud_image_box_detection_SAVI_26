@@ -6,6 +6,7 @@ Usage (from inside gw/):
     ./evaluate.py --scene scenes/level_4 --eval_segmentation
     ./evaluate.py --scene scenes/level_3_widths --show
     ./evaluate.py --scene scenes/level_1 --result results/run1/result.json
+    ./evaluate.py --scene scenes/stress_test3 --gif optimization.gif     # boxes during the fit, as a GIF
 
 Compares estimated camera poses and boxes (from result.json and optional
 optimization_trace.json) against ground_truth.json, prints registration,
@@ -44,7 +45,7 @@ def _fit_style(stage, idx, winners, search_max_points):
         return "tab:blue", 2.0, "-", 4, "final fit"
     if idx in winners:
         return "tab:green", 1.8, "-", 3, f"chosen split candidate{pts_suffix}"
-    if ", candidate " in stage:
+    if "candidate " in stage:
         return "0.72", 1.0, "-", 2, f"rejected split candidates{pts_suffix}"
     return "tab:purple", 1.4, "--", 2, f"initial search fit{pts_suffix}"
 
@@ -163,6 +164,93 @@ def show_boxes_overlay(scene_folder, result, ground_truth, names, transforms, tr
     o3d.visualization.draw_geometries(geometries, window_name="Evaluation - estimated (green) vs true (red)", **VIEW)
 
 
+def _trace_frames(history):
+    """(boxes_params (K, 7), stage) for every iteration of the trace, with ALL the boxes found so far.
+
+    The fits run cluster by cluster ("cluster 2: split candidate 1/6 ..."), and each one only reports the boxes of
+    its own cluster: keep the latest boxes of every cluster and draw them together. "final fit" stages fit all
+    the boxes at once and replace everything.
+    """
+    import re
+    per_cluster, frames = {}, []
+    for entry in history:
+        boxes = np.asarray(entry["boxes"], dtype=float).reshape(-1, 7)
+        match = re.match(r"cluster (\d+)", entry["stage"])
+        if match:
+            per_cluster[int(match.group(1))] = boxes
+            current = np.vstack([per_cluster[k] for k in sorted(per_cluster)])
+        else:
+            per_cluster, current = {}, boxes
+        frames.append((current, re.sub(r" \(\d+ points\)", "", entry["stage"])))
+    return frames
+
+
+def save_optimization_gif(scene_folder, result, ground_truth, names, transforms, trace, gif_path,
+                          max_frames=150, frame_ms=70, hold_ms=2500, size=(800, 600)):
+    """GIF of the boxes during the optimization (green), over the point cloud, with the true boxes (red).
+
+    Replays the history of optimization_trace.json: every accepted least_squares iteration of every fit (split
+    candidates included). Rendered off-screen with Open3D (Visualizer(visible=False) + capture_screen_float_buffer),
+    the stage name written with PIL, frames saved with Pillow's GIF writer.
+    """
+    import open3d as o3d
+    from PIL import Image, ImageDraw, ImageFont
+
+    import bounding_box
+    import photometry
+    import registration
+
+    T_camera0_table = np.array(trace["T_camera0_table"], dtype=float)
+    frames = _trace_frames(trace["history"])
+    keep = np.unique(np.linspace(0, len(frames) - 1, min(max_frames, len(frames))).round().astype(int))
+
+    # Points: the aggregated cloud (estimated poses, corrected colours), only around the boxes, in camera 0 frame
+    cloud_names, clouds = registration.load_scene_clouds(scene_folder)
+    by_name = dict(zip(names, transforms))
+    ph = trace.get("photometry")
+    if ph is not None and ph.get("names") == cloud_names:
+        clouds = photometry.correct_colours(clouds, ph["s"], ph["b"])
+    aggregated = registration.aggregate(clouds, [by_name[n] for n in cloud_names]).voxel_down_sample(0.01)
+    p = np.asarray(aggregated.points) @ np.linalg.inv(T_camera0_table)[:3, :3].T + np.linalg.inv(T_camera0_table)[:3, 3]
+    final = frames[-1][0]
+    reach = np.abs(final[:, :2]).max(axis=0) + final[:, 4:6].max() / 2 + 0.05
+    near = (np.abs(p[:, 0]) < reach[0]) & (np.abs(p[:, 1]) < reach[1]) & (p[:, 2] > 0.005) & (p[:, 2] < 0.6)
+    cloud = aggregated.select_by_index(np.where(near)[0])
+
+    vis = o3d.visualization.Visualizer()
+    vis.create_window(visible=False, width=size[0], height=size[1])
+    vis.add_geometry(cloud)
+    for b in ground_truth.get("boxes", []):
+        vis.add_geometry(_box_lines(b["T_camera0_box"], b["length"], b["width"], b["height"], [1, 0, 0]))
+    vis.get_render_option().point_size = 1.0   # sparse, small points: the box edges show through
+    view = vis.get_view_control()
+    view.set_front(VIEW["front"]), view.set_up(VIEW["up"])
+    view.set_lookat(np.asarray(cloud.points).mean(axis=0)), view.set_zoom(0.6)
+
+    font, small = ImageFont.load_default(size=20), ImageFont.load_default(size=15)
+    images, lines = [], []
+    for i in keep:
+        boxes_params, stage = frames[i]
+        for ls in lines:
+            vis.remove_geometry(ls, reset_bounding_box=False)
+        lines = [_box_lines(b["T_camera0_box"], b["length"], b["width"], b["height"], [0, 0.75, 0])
+                 for b in bounding_box.boxes_to_result([bounding_box.Box(*q) for q in boxes_params], T_camera0_table)]
+        for ls in lines:
+            vis.add_geometry(ls, reset_bounding_box=False)
+        vis.poll_events()
+        vis.update_renderer()
+        image = Image.fromarray((np.asarray(vis.capture_screen_float_buffer(do_render=True)) * 255).astype(np.uint8))
+        draw = ImageDraw.Draw(image)
+        draw.text((14, 10), stage, fill=(20, 20, 20), font=font)
+        draw.text((14, 34), f"iteration {i + 1}/{len(frames)}    green = fit, red = true", fill=(90, 90, 90), font=small)
+        images.append(image.quantize(colors=128))
+    vis.destroy_window()
+
+    durations = [frame_ms] * (len(images) - 1) + [hold_ms]
+    images[0].save(gif_path, save_all=True, append_images=images[1:], duration=durations, loop=0, optimize=True)
+    print(f"  saved {gif_path} ({len(images)} frames of {len(frames)} iterations)")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--scene", required=True, help="scene folder (expects ground_truth.json)")
@@ -175,6 +263,8 @@ def main():
                         help="run Part 2 true-pose segmentation precision/recall evaluation")
     parser.add_argument("--show", action="store_true",
                         help="show Matplotlib IoU plot and Open3D estimated (green) vs true (red) box overlay")
+    parser.add_argument("--gif", default=None,
+                        help="save a GIF of the boxes during the optimization (needs optimization_trace.json)")
     args = parser.parse_args()
 
     ground_truth = evaluation.load_ground_truth(args.scene)
@@ -259,6 +349,12 @@ def main():
             save_path=iou_path,
             show=args.show,
         )
+
+    if args.gif:
+        if history and trace.get("T_camera0_table") is not None:
+            save_optimization_gif(args.scene, result, ground_truth, names, transforms, trace, args.gif)
+        else:
+            print("  --gif needs optimization_trace.json with the optimization history: run main.py without --no_trace")
 
     if args.show:
         show_boxes_overlay(args.scene, result, ground_truth, names, transforms, trace=trace, clouds=clouds)
