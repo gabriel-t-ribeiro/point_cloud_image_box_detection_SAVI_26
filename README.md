@@ -158,3 +158,11 @@ git push
 ```
 
 Never commit changes inside `SAVI_26-27/`; copy a file into `gw` if you want to change it.
+
+## AI use declaration
+
+While developing this project, the authors used Claude (Anthropic, Claude Opus 5.5) and Gemini 4 (Google) to help
+write, review and debug the code, to explain the methods and their parameters, to run and compare experiments, to
+generate figures, and to draft and edit the documentation, this README and the GitHub Pages site. After using these
+tools, the authors reviewed, tested and edited the content as needed and take full responsibility for the code, the
+results and the integrity of this work.
