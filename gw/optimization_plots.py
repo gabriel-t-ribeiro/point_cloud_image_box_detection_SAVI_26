@@ -3,7 +3,6 @@
 import os
 import re
 
-from matplotlib.lines import Line2D
 import matplotlib.pyplot as plt
 import numpy as np
 
@@ -17,7 +16,6 @@ BOX_COLORS = (
     "tab:pink",
     "tab:olive",
 )
-COMPONENT_STYLES = ("-", "--", ":")
 
 
 def group_history_fits(history):
@@ -171,119 +169,133 @@ def plot_cost_history(history, n_points, search_max_points, final_max_points, sa
     return _finish_figure(fig, save_path, show)
 
 
-def _extract_final_trajectory(fits):
-    """Flatten final-stage (frames, boxes) and polish boundary frames, or return None."""
-    target_fits = [f for f in fits if f[0].startswith("final")]
-    if not target_fits:
-        target_fits = [fits[-1]] if fits else []
-    if not target_fits:
-        return None
+def _accepted_fits(history):
+    """The fits that made the result, in order: [(stage, entries)].
 
-    frames_seq = []
-    boxes_seq = []
-    polish_markers = []
-    for stage, frames, _, boxes_list in target_fits:
-        is_polish = "all points" in stage
-        recorded = False
-        for frame, boxes in zip(frames, boxes_list):
-            if boxes is None or len(boxes) == 0:
-                continue
-            if is_polish and not recorded:
-                polish_markers.append((len(frames_seq), frame))
-                recorded = True
-            frames_seq.append(frame)
-            boxes_seq.append(boxes)
+    Every fit that is not a split candidate (the first fit of each cluster, the final fit) and, in each round
+    of candidates, the one that was accepted: the candidate whose last boxes are where the next fit of the
+    same cluster (or the final fit) starts (its "is_start" entry; within 1 mm, as _fit_boxes clips the start
+    to its bounds; if several candidates ended on the same boxes, the cheapest, as _choose). A round with no
+    such candidate was rejected. "current N box(es)" fits are left out: they refit the boxes just accepted.
+    """
+    fits = []
+    for entry in history:
+        if not fits or fits[-1][0] != entry["stage"] or entry.get("is_start"):
+            fits.append((entry["stage"], []))
+        fits[-1][1].append(entry)
 
-    if not boxes_seq:
-        return None
+    def rows(entry):
+        return np.asarray(entry["boxes"], dtype=float).reshape(-1, 7)
 
-    final_k = len(boxes_seq[-1])
-    if final_k == 0:
-        return None
-    start_idx = len(boxes_seq)
-    while start_idx > 0 and len(boxes_seq[start_idx - 1]) == final_k:
-        start_idx -= 1
+    def gap(cand, start):                     # largest distance of a candidate box to the closest box of `start`
+        cols = [0, 1, 2, 4, 5, 6]
+        return max(np.min(np.max(np.abs(start[:, cols] - r[cols]), axis=1)) for r in cand)
 
-    frames_seq = frames_seq[start_idx:]
-    boxes_seq = boxes_seq[start_idx:]
-    if not boxes_seq or len(boxes_seq[0]) == 0:
-        return None
+    keep, i = [], 0
+    while i < len(fits):
+        if "candidate " not in fits[i][0]:
+            if "current" not in fits[i][0]:
+                keep.append(i)
+            i += 1
+            continue
+        j = i
+        while j < len(fits) and "candidate " in fits[j][0]:
+            j += 1
+        cluster = re.match(r"cluster \d+:", fits[i][0])
+        prefix = cluster.group(0) if cluster else ""
+        # the next fit that starts from this cluster's boxes: its next "current" fit, or the final fit (all boxes)
+        nxt = next((k for k in range(j, len(fits)) if "candidate " not in fits[k][0]
+                    and (fits[k][0].startswith(prefix) or not fits[k][0].startswith("cluster"))), None)
+        if nxt is not None:
+            start = fits[nxt][1][0]
+            tolerance = 1e-3 if start.get("is_start") else 1e-2     # old traces: no start entries
+            matches = [c for c in range(i, j) if gap(rows(fits[c][1][-1]), rows(start)) < tolerance]
+            if matches:                       # several candidates can end on the same boxes: the cheapest, as _choose
+                keep.append(min(matches, key=lambda c: fits[c][1][-1]["cost"]))
+        i = j
+    keep.sort()
+    return [fits[k] for k in keep]
 
-    traj = np.asarray(boxes_seq, dtype=float)
-    polish_frames = [frame for idx, frame in polish_markers if idx >= start_idx]
-    return frames_seq, traj, polish_frames
+
+def _box_tracks(frames):
+    """(T, K, 7) trajectory of the K final boxes over T frames of (n_t, 7) boxes (NaN where a box does not exist yet).
+
+    Identities by continuity, backwards from the final boxes: each box of frame t takes the track of the closest
+    box of frame t+1 (Hungarian assignment on the centres). Before a split the parent box continues one track.
+    """
+    from scipy.optimize import linear_sum_assignment
+    final = frames[-1]
+    traj = np.full((len(frames), len(final), 7), np.nan)
+    traj[-1] = final
+    track_next = np.arange(len(final))
+    for t in range(len(frames) - 2, -1, -1):
+        cur, nxt = frames[t], frames[t + 1]
+        cost = np.linalg.norm(cur[:, None, :3] - nxt[None, :, :3], axis=2)
+        track_cur = np.full(len(cur), -1)
+        for a, b in zip(*linear_sum_assignment(cost)):
+            track_cur[a] = track_next[b]
+        for a in range(len(cur)):
+            if track_cur[a] >= 0:
+                traj[t, track_cur[a]] = cur[a]
+        track_next = track_cur
+    return traj
+
+
+def _short_stage(stage):
+    stage = re.sub(r" \(\d+ points\)", "", stage)
+    stage = re.sub(r"^cluster (\d+)/\d+: fit .*", r"c\1 fit", stage)
+    stage = re.sub(r"^cluster (\d+): split candidate (\d+)/(\d+)", r"c\1 split \2/\3", stage)
+    return stage.replace("final fit (polish, all points)", "polish").replace("final fit", "final")
 
 
 def plot_parameter_convergence(history, save_path=None, show=False):
-    """Plot ground-truth-free 7-DOF box trajectories across the final fit stage(s)."""
+    """How far every box is from its final value, over the fits that made the result.
+
+    The final fit alone is flat (it starts from boxes the cluster search already fitted), so this follows
+    the accepted fits (see _accepted_fits): each cluster's first fit, the chosen split candidates (where new
+    boxes appear) and the final fit. The cluster fits only report their own boxes, so every frame keeps the
+    latest boxes of each cluster. No ground truth: the distance is to the final result, on a log scale.
+    """
     if not history:
         return None
-
-    fits, _ = group_history_fits(history)
-    extracted = _extract_final_trajectory(fits)
-    if extracted is None:
+    frames, marks, per_cluster = [], [], {}
+    for stage, entries in _accepted_fits(history):
+        marks.append((len(frames), _short_stage(stage)))
+        match = re.match(r"cluster (\d+)", stage)
+        for entry in entries:
+            boxes = np.asarray(entry["boxes"], dtype=float).reshape(-1, 7)
+            if match:
+                per_cluster[int(match.group(1))] = boxes
+                boxes = np.vstack([per_cluster[k] for k in sorted(per_cluster)])
+            else:
+                per_cluster = {}
+            frames.append(boxes)
+    if not frames or len(frames[-1]) == 0:
         return None
-    frames_seq, traj, polish_frames = extracted
-    num_boxes = traj.shape[1]
+    traj = _box_tracks(frames)
+    final = traj[-1]
+    errors = (
+        (np.linalg.norm(traj[:, :, :3] - final[None, :, :3], axis=2) * 1000, "|position - final| (mm)", 1.0),
+        (np.max(np.abs(traj[:, :, 4:] - final[None, :, 4:]), axis=2) * 1000, "max |L, W, H - final| (mm)", 1.0),
+        (np.degrees(np.abs((traj[:, :, 3] - final[None, :, 3] + np.pi / 2) % np.pi - np.pi / 2)),
+         "|yaw - final| (deg)", 0.1),                                  # yaw is defined modulo 180 deg
+    )
 
-    fig, axes = plt.subplots(3, 1, figsize=(9.5, 7.5), sharex=True)
-    axes[0].axhline(0.0, color="0.8", lw=0.8, zorder=0)
-
-    for b in range(num_boxes):
-        color = BOX_COLORS[b % len(BOX_COLORS)]
-        for ax, cols in ((axes[0], (0, 1, 2)), (axes[1], (4, 5, 6))):
-            for col, ls in zip(cols, COMPONENT_STYLES):
-                ax.plot(
-                    frames_seq,
-                    traj[:, b, col],
-                    marker="o",
-                    ms=2.0,
-                    lw=1.4,
-                    ls=ls,
-                    color=color,
-                )
-        yaws_deg = np.degrees(np.unwrap(traj[:, b, 3]))
-        axes[2].plot(frames_seq, yaws_deg, marker="o", ms=2.5, lw=1.6, color=color)
-
-    for ax in axes:
-        for pf in polish_frames:
-            ax.axvline(pf, color="0.35", ls="--", lw=1.2, zorder=1)
+    fig, axes = plt.subplots(3, 1, figsize=(11, 8), sharex=True)
+    for ax, (values, label, linthresh) in zip(axes, errors):
+        for b in range(values.shape[1]):
+            ax.plot(values[:, b], marker="o", ms=1.8, lw=1.4, color=BOX_COLORS[b % len(BOX_COLORS)],
+                    label=f"Box {b + 1}")
+        ax.set_yscale("symlog", linthresh=linthresh)     # linear below linthresh (0 is drawn), log above
+        ax.set_ylabel(label)
         ax.grid(True, alpha=0.3)
-
-    axes[0].set_ylabel("position (m)")
-    axes[1].set_ylabel("size (m)")
-    axes[2].set_ylabel("yaw (deg)")
-    axes[2].set_xlabel("iteration (final fit)")
-
-    box_handles = [
-        Line2D([0], [0], color=BOX_COLORS[b % len(BOX_COLORS)], lw=2.0, label=f"Box {b + 1}")
-        for b in range(num_boxes)
-    ]
-    if polish_frames:
-        box_handles.append(
-            Line2D([0], [0], color="0.35", lw=1.2, ls="--", label="polish (all points)")
-        )
-    style_handles = [
-        Line2D([0], [0], color="0.25", lw=1.4, ls=ls, label=label)
-        for ls, label in zip(COMPONENT_STYLES, ("x / L", "y / W", "z / H"))
-    ]
-
-    axes[0].legend(
-        handles=box_handles,
-        loc="upper left",
-        bbox_to_anchor=(1.02, 1.0),
-        frameon=True,
-        fontsize="small",
-        ncol=1 if len(box_handles) <= 9 else 2,
-    )
-    axes[1].legend(
-        handles=style_handles,
-        loc="upper left",
-        bbox_to_anchor=(1.02, 1.0),
-        frameon=True,
-        fontsize="small",
-    )
-
-    fig.suptitle("Box parameter convergence (final fit)")
-    fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.96))
+        for x, _ in marks:
+            ax.axvline(x - 0.5, color="0.75", lw=0.8, zorder=0)
+    for k, (x, name) in enumerate(marks):
+        axes[0].text(x, 1.02 + 0.08 * (k % 3), name, transform=axes[0].get_xaxis_transform(), fontsize=7)
+    axes[0].legend(loc="upper left", bbox_to_anchor=(1.01, 1.0), fontsize="small",
+                   ncol=1 if traj.shape[1] <= 9 else 2)
+    axes[-1].set_xlabel("iteration of the accepted fits (rejected split candidates left out)")
+    fig.suptitle("Box parameters: distance to the final value (accepted fits)", y=0.995)
+    fig.tight_layout()
     return _finish_figure(fig, save_path, show)

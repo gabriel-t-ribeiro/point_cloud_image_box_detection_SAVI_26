@@ -330,6 +330,36 @@
     <h3>The whole fit on stress_test3</h3>
     <figure><img src="assets/optimization/stress_test3_fit.gif" alt="stress_test3: boxes during the optimization" loading="lazy" /><figcaption>stress_test3 (8 boxes in 4 clusters, <code>--num_boxes 8</code>): every cluster gets one box, then the split search adds boxes one at a time to the clusters that need them (each candidate fit is shown, the rejected ones too), and the final fit refines all 8 together — mean IoU 0.967. Green = fit, red = true; 150 of the 498 iterations. Made with <code>./evaluate.py --scene scenes/stress_test3 --gif …</code>.</figcaption></figure>
 
+    <h3 id="unknown-count">Without <code>--num_boxes</code>: two fixes</h3>
+    <p>Without <code>--num_boxes</code>, <code>evidence.py</code> finds the faces (tops and walls, from the normals) that no box explains, and a cluster gets another box only if a split lowers its cost by more than 30 %.</p>
+    <p><strong>level_3_widths — the right split was never tried (IoU 0.25 → 0.99).</strong> One box over the two touching boxes gets a yaw ~2.4° off, so <em>all</em> its walls are unexplained. Clustered again together, the walls join at the corners into one ring around the whole box; the carve candidate keeps the part of the box on the far side of that cluster — and with the cluster everywhere, nothing was left. Only equal halves (stuck: a wall 5 cm away barely pulls under <code>soft_l1</code>) and a z split remained, and the z split won, with one box floating 2 cm above the other. The cost was right all along (true boxes 0.015 vs stacked 0.225): we now try one carve per region of unexplained faces, and the narrow box's wall gives exactly the true boxes.</p>
+    <p><strong>stress_test3 — the floating box's bottom went 8 mm down.</strong> Not the table snap (only for boxes that start below 2.5 cm): no camera sees the bottom of a floating box, so nothing holds that face, and ~100 mixed pixels under its edge pulled it down. We now remove statistical outliers before the fit (S1, the same filter as the bounding box: mean distance to the 20 nearest neighbours above μ + 2σ). We also tried hiding the bottom face (S2) and setting the bottom from the lowest wall points (S3):</p>
+    <div class="table-wrap"><table>
+      <tr><th>Part 3 only, true poses</th><th class="num">stress_test3 IoU</th><th>z / H error (mm): stacked, <strong>floating</strong>, stacked</th><th class="num">stress_test3 time</th></tr>
+      <tr><td>before</td><td class="num">0.978</td><td>+3/−3, <span class="bad">−8/+8</span>, +3/−3</td><td class="num">21.8 s</td></tr>
+      <tr><td><strong>S1 (kept)</strong></td><td class="num best">0.987</td><td>+2/−2, <span class="best">+2/−2</span>, +2/−2</td><td class="num best">16.5 s</td></tr>
+      <tr><td>S2</td><td class="num">0.977</td><td>+3/−3, −8/+8, +3/−3</td><td class="num">22.1 s</td></tr>
+      <tr><td>S3</td><td class="num">0.982</td><td>+3/−3, +3/−3, +3/−3</td><td class="num">23.0 s</td></tr>
+      <tr><td>S1 + S2</td><td class="num bad">0.941</td><td>+2/−2, +2/−2, <span class="bad">+12/−13</span></td><td class="num">17.4 s</td></tr>
+      <tr><td>S1 + S3</td><td class="num">0.986</td><td>+2/−2, +3/−3, +2/−2</td><td class="num">16.6 s</td></tr>
+    </table></div>
+    <div class="table-wrap"><table>
+      <tr><th>No <code>--num_boxes</code> (true poses)</th><th class="num">found / true</th><th class="num">before</th><th class="num">+ carve per region</th><th class="num">+ S1 (now)</th></tr>
+      <tr><td>level_0_empty</td><td class="num">0 / 0</td><td class="num">1.000</td><td class="num">1.000</td><td class="num">1.000</td></tr>
+      <tr><td>level_1</td><td class="num">1 / 1</td><td class="num">0.998</td><td class="num">0.998</td><td class="num best">0.999</td></tr>
+      <tr><td>level_2</td><td class="num">3 / 3</td><td class="num">0.998</td><td class="num">0.998</td><td class="num best">0.999</td></tr>
+      <tr><td>level_3_aligned</td><td class="num">1 / 2</td><td class="num">0.350</td><td class="num">0.350</td><td class="num">0.350</td></tr>
+      <tr><td>level_3_heights</td><td class="num">2 / 2</td><td class="num">0.989</td><td class="num">0.989</td><td class="num best">0.991</td></tr>
+      <tr><td>level_3_rotated</td><td class="num">2 / 2</td><td class="num">0.999</td><td class="num">0.999</td><td class="num">0.999</td></tr>
+      <tr><td>level_3_widths</td><td class="num">2 / 2</td><td class="num bad">0.252</td><td class="num">0.993</td><td class="num best">0.994</td></tr>
+      <tr><td>level_3_stacked</td><td class="num">2 / 2</td><td class="num">0.993</td><td class="num">0.993</td><td class="num best">0.994</td></tr>
+      <tr><td>level_4</td><td class="num">3 / 3</td><td class="num">0.996</td><td class="num">0.996</td><td class="num best">0.997</td></tr>
+      <tr><td>stress_test3</td><td class="num">8 / 8</td><td class="num">0.978</td><td class="num">0.978</td><td class="num best">0.987</td></tr>
+      <tr><td>time, 10 scenes</td><td></td><td class="num">33.4 s</td><td class="num">32.8 s</td><td class="num best">29.1 s</td></tr>
+    </table></div>
+    <p>level_3_aligned finds one box: flush, same height and colour, so no face is left unexplained and no box is invented. End to end on stress_test3 (estimated poses): 8/8 boxes, mean IoU 0.965, the floating box 0.928 → 0.953, 83 s in total.</p>
+    <figure><img src="assets/optimization/stress_test3_params.png" alt="stress_test3: box parameters converging over the accepted fits" loading="lazy" /><figcaption>Parameter convergence on stress_test3, over the fits that made the result: each cluster's first fit, the accepted split of each round (a new line starts where the split puts the new box) and the final fit; rejected candidates are left out. Each box is drawn as its distance to its final value, so no ground truth is needed. (Before, only the final fit was plotted: it starts from boxes already fitted, so every line was flat.)</figcaption></figure>
+
     <h3>Results (3D IoU, same segmentation and camera poses)</h3>
     <div class="table-wrap"><table>
       <tr><th>Scene</th><th class="num">Open3D OBB</th><th class="num">Open3D minimal OBB</th><th class="num">Ours (planes)</th><th class="num">Least squares</th></tr>

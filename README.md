@@ -78,7 +78,7 @@ From inside `gw`:
 | Option | Meaning |
 |---|---|
 | `--scene` | scene folder (required) |
-| `--num_boxes` | number of boxes in the scene (required) |
+| `--num_boxes` | number of boxes in the scene (optional: without it the number is decided by the data, see *Unknown number of boxes*) |
 | `--show` | open the 3D windows of each step (close each window to continue) |
 | `--registration custom` | use Dinis's RANSAC instead of Open3D's (for comparison) |
 | `--output` | where to write `result.json` (default: inside the scene folder) |
@@ -104,6 +104,8 @@ The parameters are at the top of each module, with a comment saying what they do
 - `registration.py`: `FEATURE_VOXEL`, `ICP_VOXEL`, `ICP_THRESHOLDS` (one value per ICP pass), `RANSAC_ATTEMPTS`, `REFINEMENT_PASSES`, and the noise filters `MAX_DEPTH`, `OUTLIER_NEIGHBOURS`, `ICP_ROBUST_KERNEL` (off by default).
 - `segmentation.py`: plane and clustering thresholds (`PLANE_DISTANCE`, `MIN_TABLE_AREA`, `OBJECT_CLUSTER_EPS`, ...).
 - `bounding_box.py`: outlier removal and `PERCENTILE`.
+- `optimization.py`: `OUTLIER_NEIGHBOURS`, `OUTLIER_STD` (flying-pixel filter before the fit, `0` = off), `ACCEPT_COST_DROP`, `RESIDUAL_DBSCAN_EPS`, `F_SCALE`, ...
+- `evidence.py`: `FACE_DISTANCE`, `MIN_FACE_POINTS` (when a face counts as unexplained).
 
 ## Pipeline & Results (simulator, default noise)
 
@@ -251,6 +253,51 @@ Each box is parameterized by 7 variables in the table frame: $(x, y, z, \text{ya
 - **Levels 1 & 2:** One box per cluster with clean faces; `planes` and `optimization` both reach `0.977`–`0.985` IoU and beat Open3D's bounding boxes by `+0.07` to `+0.38`.
 - **Level 3 (same-colour touching boxes):** Every single-box bounding-box method fails on merged clusters (`0.19`–`0.48`), whereas the least-squares split search recovers `level_3_heights` (`0.976`), `level_3_rotated` (`0.977`), `level_3_widths` (`0.967`), and `level_3_stacked` (`0.972`).
 - **Why `level_3_aligned` is fundamentally unsolvable (`0.632`):** Two identical-colour, equal-width, equal-height boxes placed completely flush share coplanar top and side faces. There is no geometric step and no colour boundary in the point cloud, so any split plane along the shared length explains all 3D points with identical cost.
+
+#### Unknown number of boxes (no `--num_boxes`): two fixes
+
+Without `--num_boxes`, `evidence.py` finds the faces (tops and walls, from the point normals) that no box explains, and a cluster gets another box only if a split candidate lowers its cost by more than `ACCEPT_COST_DROP = 30 %`. Two problems showed up on our scenes.
+
+**1. `level_3_widths`: the side-by-side split was never proposed (IoU `0.25`).** One box fitted over the two touching boxes has a yaw `~2.4°` off (the footprint is T-shaped), so *all* its walls are more than `FACE_DISTANCE = 5 mm` from the data: 4 regions of unexplained faces. `_propose_split_candidates` clustered them again with DBSCAN (`3 cm`) together with the high-residual points; the walls meet at the corners, so this gave one cluster around the whole box. The carve candidate keeps the part of the box on the far side of the cluster (5th–95th percentiles along the box axes) — with the cluster everywhere, nothing was left, and it returned `None`. Only the equal halves (a real local minimum: `soft_l1` barely pulls on a wall 5 cm away) and the z split remained, and the z split won with one box floating 2 cm above the other. The cost was not the problem: started from the true boxes it is `0.0146`, against `0.2248` for the stacked answer.
+**Fix:** one carve candidate per region of unexplained faces (each region is one wall, so it has a far side). The region of the narrow box's wall gives exactly the true boxes.
+
+**2. `stress_test3`: the bottom of the floating box went 8 mm down.** It is not the table snap (that only applies to boxes that start below `TABLE_Z_SNAP = 2.5 cm`). No camera sees the bottom of a floating box, so no points hold that face, and ~100 mixed pixels under its edge (where the depth jumps from the box to the table behind it) pulled it down: the point term is lowest with the bottom at `9.0 cm` instead of `10.0 cm`.
+**Fix (S1):** statistical outlier removal before the fit, the same filter as `bounding_box.py`: for every point the mean distance $\bar d_i$ to its `OUTLIER_NEIGHBOURS = 20` nearest neighbours; points with $\bar d_i > \mu + 2\sigma$ (`OUTLIER_STD = 2.0`) are removed (2.7 % of the points on `stress_test3`, 0.1 s). We also tested **S2** (treat the bottom face as never seen: no face-support residual) and **S3** (after the fit, the bottom of a box resting on nothing = 1st percentile of its wall points):
+
+| Part 3 only, true camera poses | `stress_test3` IoU | raised boxes: z / H error (mm) — stacked, **floating**, stacked | `stress_test3` time | 10 scenes |
+|---|---:|---|---:|---:|
+| before the fixes | 0.978 | +3/−3, **−8/+8**, +3/−3 | 21.8 s | 33.4 s |
+| **S1 (kept)** | **0.987** | +2/−2, **+2/−2**, +2/−2 | **16.5 s** | **29.1 s** |
+| S2 | 0.977 | +3/−3, −8/+8, +3/−3 | 22.1 s | 32.9 s |
+| S3 | 0.982 | +3/−3, +3/−3, +3/−3 | 23.0 s | 33.7 s |
+| S1 + S2 | 0.941 | +2/−2, +2/−2, **+12/−13** | 17.4 s | 29.9 s |
+| S1 + S3 | 0.986 | +2/−2, +3/−3, +2/−2 | 16.6 s | 29.2 s |
+
+S2 does nothing for the floating box (the stray points act through the point term) and breaks the small cube on top of the stack: its bottom-face samples were what held its bottom. S3 fixes the floating box alone but adds nothing to S1. S1 also makes the fit faster (fewer stray points to explain).
+
+All 10 scenes, no `--num_boxes`, Part 3 only with the true camera poses (so registration does not change the comparison):
+
+| Scene | boxes found / true | before | + carve per region | + S1 (current) |
+|---|---:|---:|---:|---:|
+| `level_0_empty` | 0 / 0 | 1.000 | 1.000 | 1.000 |
+| `level_1` | 1 / 1 | 0.998 | 0.998 | 0.999 |
+| `level_2` | 3 / 3 | 0.998 | 0.998 | 0.999 |
+| `level_3_aligned` | 1 / 2 | 0.350 | 0.350 | 0.350 |
+| `level_3_heights` | 2 / 2 | 0.989 | 0.989 | 0.991 |
+| `level_3_rotated` | 2 / 2 | 0.999 | 0.999 | 0.999 |
+| `level_3_widths` | 2 / 2 | **0.252** | **0.993** | **0.994** |
+| `level_3_stacked` | 2 / 2 | 0.993 | 0.993 | 0.994 |
+| `level_4` | 3 / 3 | 0.996 | 0.996 | 0.997 |
+| `stress_test3` | 8 / 8 | 0.978 | 0.978 | **0.987** |
+| time, all 10 scenes | | 33.4 s | 32.8 s | 29.1 s |
+
+`level_3_aligned` finds 1 box: the two boxes are flush with the same height and colour, so no face is left unexplained and no box is invented. End to end on `stress_test3` (estimated camera poses, `./main.py --scene scenes/stress_test3`): 8/8 boxes, mean IoU `0.965`, floating box `0.928 → 0.953`, `83 s` in total (registration `64 s`, segmentation `3 s`, boxes `16 s`).
+
+**Parameter convergence.** `optimization_params.png` used to show only the final fit, which starts from boxes the search had already fitted, so every line was flat. It now follows the fits that made the result: each cluster's first fit, the accepted split candidate of each round (found in the trace: the candidate whose boxes are where the next fit of that cluster, or the final fit, starts) and the final fit. Each box is drawn as its distance to its final value (log scale), so the plot needs no ground truth:
+
+![stress_test3: parameter convergence over the accepted fits](docs/assets/optimization/stress_test3_params.png)
+
+*`stress_test3`: cluster 1 starts as one box (Boxes 1–4 together, ~13 cm off) and gains a box at each accepted split (a new line starts where the split puts it); cluster 2 gets its second box at `c2 split 4/8`; the final fit removes the last millimetres. Rejected candidates are left out.*
 
 #### Level 4: Colour-Corruption Stress Test (3 Approaches Compared)
 
