@@ -146,16 +146,13 @@ def find_table_planes(cloud, up_guess=np.array([0.0, -1.0, 0.0])):
     return [(t, normal, d) for _, t, normal, d in sorted(big_enough, key=lambda c: c[1])]
 
 
-def table_coverage(points, T_camera0_table, table_size):
-    """(coverage, covered area m^2) of the table rectangle by the points on the table plane.
+def coverage_mask(points, T_camera0_table, table_size, fill_holes=None):
+    """2D grid (COVERAGE_CELL cells) of the table rectangle: True where points lie on the plane.
 
-    Points within PLANE_DISTANCE of the plane and inside the rectangle are put in a 2D grid of
-    COVERAGE_CELL cells; coverage = covered cells * cell^2 / (length * width).
-    A table top is one rectangle full of points (minus the footprints of the boxes on it, which the
-    cameras cannot see under). A plane that only slices scattered things at the same height (box walls,
-    furniture) covers a small part of its rectangle. With FILL_HOLES, scipy.ndimage.binary_fill_holes
-    marks as covered every empty region that does not reach the border of the grid (a box in the
-    middle of the table); a box touching the table edge leaves an open notch, which stays empty.
+    Points within PLANE_DISTANCE of the plane and inside the rectangle mark their cell. With fill_holes
+    (default FILL_HOLES), scipy.ndimage.binary_fill_holes marks as covered every empty region that does not
+    reach the border of the grid (a box in the middle of the table); a box touching the table edge leaves
+    an open notch, which stays empty.
     """
     p = to_frame(points, T_camera0_table)
     half = table_size / 2
@@ -163,9 +160,20 @@ def table_coverage(points, T_camera0_table, table_size):
     cells = np.floor((p[on, :2] + half) / COVERAGE_CELL).astype(int)
     mask = np.zeros(np.ceil(table_size / COVERAGE_CELL).astype(int), bool)
     mask[cells[:, 0], cells[:, 1]] = True
-    if FILL_HOLES:
+    if FILL_HOLES if fill_holes is None else fill_holes:
         mask = ndimage.binary_fill_holes(mask)
-    area = mask.sum() * COVERAGE_CELL ** 2
+    return mask
+
+
+def table_coverage(points, T_camera0_table, table_size):
+    """(coverage, covered area m^2) of the table rectangle by the points on the table plane:
+    coverage = covered cells * cell^2 / (length * width), with the grid of coverage_mask().
+
+    A table top is one rectangle full of points (minus the footprints of the boxes on it, which the
+    cameras cannot see under). A plane that only slices scattered things at the same height (box walls,
+    furniture) covers a small part of its rectangle.
+    """
+    area = coverage_mask(points, T_camera0_table, table_size).sum() * COVERAGE_CELL ** 2
     return area / (table_size[0] * table_size[1]), area
 
 
@@ -202,12 +210,14 @@ def fraction_below(points, plane):
     return len(cells) / np.prod(np.ceil(plane["size"] / COVERAGE_CELL))
 
 
-def choose_table(points, candidates, verbose=True):
+def choose_table(points, candidates, verbose=True, decisions=None):
     """T_camera0_table and table size of the table: the first candidate (closest to camera 0) that looks like a
     table top and, with NESTED_CHECK / BELOW_CHECK, is not box tops lying on a lower plane.
 
     Each candidate is refitted with table_frame() first: RANSAC's plane is often tilted and only catches
     part of the table, so its raw inliers say little about the shape.
+    decisions: optional list; every plane checked is appended to it (its dict, with "why" = the reason it was
+    rejected, or "chosen"). Used by segmentation_plots.py.
     """
     planes = []
     for t, normal, d in candidates:
@@ -219,8 +229,10 @@ def choose_table(points, candidates, verbose=True):
 
     for p in planes:                              # closest to camera 0 first
         where = f"plane at {p['t']:.2f} m from camera 0 ({p['size'][0]:.2f} x {p['size'][1]:.2f} m)"
-        if not p["shaped"]:
-            why = f"not a table top: {100 * p['coverage']:.0f}% covered (< {100 * MIN_TABLE_FILL:.0f}%) or {p['area']:.2f} m^2"
+        if p["area"] < MIN_TABLE_AREA:
+            why = f"too small for a table: {p['area']:.2f} m^2 covered (< {MIN_TABLE_AREA} m^2)"
+        elif not p["shaped"]:
+            why = f"not a table top: {100 * p['coverage']:.0f}% covered (< {100 * MIN_TABLE_FILL:.0f}%)"
         elif NESTED_CHECK and any(lies_on(p, q) for q in shaped if q is not p):
             why = "lies on a lower table-shaped plane: box tops"
         elif NESTED_CHECK and any(same_level(p, q) and q["area"] > p["area"] for q in shaped if q is not p):
@@ -228,9 +240,13 @@ def choose_table(points, candidates, verbose=True):
         elif BELOW_CHECK and (below := fraction_below(points, p)) > MAX_BELOW_FRACTION:
             why = f"{100 * below:.0f}% of it has points under it: box tops"
         else:
+            if decisions is not None:
+                decisions.append(dict(p, why="chosen"))
             if verbose:
                 print(f"  table plane: {len(candidates)} candidates, chosen the {where}, {100 * p['coverage']:.0f}% covered")
             return p["T"], p["size"]
+        if decisions is not None:
+            decisions.append(dict(p, why=why))
         if verbose:
             print(f"  {where} {why}")
 
