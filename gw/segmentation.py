@@ -11,6 +11,13 @@ Parte08/ex4/main.py (table frame + crop above the table), adapted to these scene
          it is the first one hit by the optical axis of camera 0 (all cameras look
          at the table, the floor is behind it). We cannot just take the biggest
          plane: the floor has about 10x more points than the table.
+       - it is a table TOP: after the refit of step 2 its points cover most of its
+         rectangle (table_coverage). A plane that only slices box walls and furniture
+         at the same height also counts as "big" by its scattered inliers, and is
+         closer than the table, so the candidates are checked closest first.
+       - it is not box tops: several boxes of the same height have tops that together
+         also look like a table top, closer than the table. The table is the lowest
+         plane of its stack (NESTED_CHECK) and has nothing under it (BELOW_CHECK).
   2. Keep the biggest DBSCAN cluster of the plane inliers (drops other furniture at
      the same height), refit the plane, and build a table frame: origin at the
      table centre, z up, x along the table's long side (minimum-area rectangle).
@@ -37,9 +44,25 @@ from scipy import ndimage
 # ---------------------------------------------------------------------------
 PLANE_VOXEL = 0.01            # downsampling used only to find the planes (faster)
 PLANE_DISTANCE = 0.01         # RANSAC inlier distance for the planes
-MAX_PLANES = 8                # how many planes to try before giving up
+MAX_PLANES = 12               # how many planes to try before giving up (walls, furniture and box tops use slots too:
+                              # with 8 the table was sometimes the 9th plane found)
 MAX_TILT_DEG = 45             # max angle between a plane normal and "up" to call it horizontal
 MIN_TABLE_AREA = 0.25         # m^2; smaller horizontal planes (e.g. box tops) are not the table
+MIN_TABLE_FILL = 0.6          # after the refit, plane points must cover >= this fraction of the table rectangle
+COVERAGE_CELL = 0.02          # grid cell (m) used to measure how much of the rectangle is covered
+FILL_HOLES = True             # count holes enclosed by the table (box footprints) as covered (False: big boxes
+                              # covering half the table made the real table fail MIN_TABLE_FILL)
+FLOOR_MIN_AREA = 4.0          # m^2; a horizontal plane this big is the floor (the table is ~1 m^2)
+FLOOR_REMOVE_DISTANCE = 0.10  # remove the floor with this +- band (m) before looking for more planes; 0 = off
+# Box tops of the same height can look like a table (big, rectangular, closer to camera 0 than the table):
+NESTED_CHECK = True           # the table is the lowest table-shaped plane of its stack, and the biggest of its level
+STACK_MIN_HEIGHT = 0.02       # ... "lying on" = between this and MAX_HEIGHT above the lower plane (m) ...
+STACK_MARGIN = 0.02           # ... and inside its rectangle seen from above, with this tolerance (m)
+BELOW_CHECK = False           # a table top has (almost) nothing under it; box tops have their walls and the table under them.
+                              # Off: it does not hold. The cameras see under the table rim (and flying pixels fill the gap to
+                              # the floor), so real tables had points under 41% of their cells vs 38-50% for box tops.
+BELOW_MIN_DEPTH = 0.04        # ... points from this depth under the plane (skips the 3 cm table thickness) to MAX_HEIGHT ...
+MAX_BELOW_FRACTION = 0.05     # ... under more than this fraction of its cells: not the table
 
 TABLE_CLUSTER_EPS = 0.03      # DBSCAN on the table inliers
 PLANE_REFIT_ITERS = 5         # iterative SVD refits to remove initial RANSAC plane tilt
@@ -76,11 +99,15 @@ class Segmentation:
 # ---------------------------------------------------------------------------
 # 1. Table plane
 # ---------------------------------------------------------------------------
-def find_table_plane(cloud, up_guess=np.array([0.0, -1.0, 0.0]), verbose=True):
-    """Returns (normal, d) of the table plane n.p + d = 0, with n pointing up."""
+def find_table_planes(cloud, up_guess=np.array([0.0, -1.0, 0.0])):
+    """Candidate table planes [(t, normal, d)], n.p + d = 0 with n pointing up, closest to camera 0 first.
+
+    t is where the optical axis of camera 0 hits the plane. choose_table() decides which one is the table.
+    """
     remaining = cloud.voxel_down_sample(PLANE_VOXEL)
     candidates = []   # (inliers, distance along camera 0's optical axis, normal, d)
 
+    floor_removed = False
     for _ in range(MAX_PLANES):
         if len(remaining.points) < 100:
             break
@@ -90,7 +117,17 @@ def find_table_plane(cloud, up_guess=np.array([0.0, -1.0, 0.0]), verbose=True):
             normal, d = -normal, -d
 
         tilt = np.degrees(np.arccos(np.clip(normal @ up_guess, -1, 1)))
-        if tilt < MAX_TILT_DEG and abs(normal[2]) > 1e-6:
+        horizontal = tilt < MAX_TILT_DEG and abs(normal[2]) > 1e-6
+        if (FLOOR_REMOVE_DISTANCE > 0 and horizontal and not floor_removed
+                and len(inliers) * PLANE_VOXEL ** 2 >= FLOOR_MIN_AREA):
+            # The floor (much bigger than any table). It is 3-4 m from the cameras, where the depth noise
+            # (which grows with distance^2) is more than 1 cm, so removing only its inliers leaves a second
+            # floor layer that RANSAC finds again as another plane. Remove a wider slab: |n.p + d| < distance.
+            distance = np.abs(np.asarray(remaining.points) @ normal + d)
+            remaining = remaining.select_by_index(np.where(distance < FLOOR_REMOVE_DISTANCE)[0], invert=True)
+            floor_removed = True
+            continue
+        if horizontal:
             # Optical axis of camera 0: points t * (0, 0, 1). Hits the plane at t = -d / n_z
             t = -d / normal[2]
             if t > 0:
@@ -100,15 +137,107 @@ def find_table_plane(cloud, up_guess=np.array([0.0, -1.0, 0.0]), verbose=True):
     if not candidates:
         raise RuntimeError("No horizontal plane found: cannot find the table")
 
-    # Each inlier of the 1 cm downsampled cloud covers about PLANE_VOXEL^2 of surface
+    # Quick filter: each inlier of the 1 cm downsampled cloud covers about PLANE_VOXEL^2 of surface.
+    # It counts scattered inliers too (a plane slicing walls and furniture at the same height passes),
+    # so the real test is choose_table(), after the refit.
     big_enough = [c for c in candidates if c[0] * PLANE_VOXEL ** 2 >= MIN_TABLE_AREA]
     if not big_enough:
         raise RuntimeError("No horizontal plane big enough to be the table")
-    inliers, t, normal, d = min(big_enough, key=lambda c: c[1])   # first plane hit by the optical axis
-    if verbose:
-        print(f"  table plane: {len(candidates)} horizontal candidates, chosen one at {t:.2f} m "
-              f"from camera 0 with {inliers} inliers")
-    return normal, d
+    return [(t, normal, d) for _, t, normal, d in sorted(big_enough, key=lambda c: c[1])]
+
+
+def table_coverage(points, T_camera0_table, table_size):
+    """(coverage, covered area m^2) of the table rectangle by the points on the table plane.
+
+    Points within PLANE_DISTANCE of the plane and inside the rectangle are put in a 2D grid of
+    COVERAGE_CELL cells; coverage = covered cells * cell^2 / (length * width).
+    A table top is one rectangle full of points (minus the footprints of the boxes on it, which the
+    cameras cannot see under). A plane that only slices scattered things at the same height (box walls,
+    furniture) covers a small part of its rectangle. With FILL_HOLES, scipy.ndimage.binary_fill_holes
+    marks as covered every empty region that does not reach the border of the grid (a box in the
+    middle of the table); a box touching the table edge leaves an open notch, which stays empty.
+    """
+    p = to_frame(points, T_camera0_table)
+    half = table_size / 2
+    on = (np.abs(p[:, 2]) < PLANE_DISTANCE) & (np.abs(p[:, 0]) < half[0]) & (np.abs(p[:, 1]) < half[1])
+    cells = np.floor((p[on, :2] + half) / COVERAGE_CELL).astype(int)
+    mask = np.zeros(np.ceil(table_size / COVERAGE_CELL).astype(int), bool)
+    mask[cells[:, 0], cells[:, 1]] = True
+    if FILL_HOLES:
+        mask = ndimage.binary_fill_holes(mask)
+    area = mask.sum() * COVERAGE_CELL ** 2
+    return area / (table_size[0] * table_size[1]), area
+
+
+def lies_on(upper, lower):
+    """True if plane `upper` lies on plane `lower` (a box top on the table): its 4 corners, written in the
+    lower plane's frame (inv(T_lower) @ T_upper @ corner), are inside the lower rectangle (+- STACK_MARGIN)
+    and between STACK_MIN_HEIGHT and MAX_HEIGHT above it."""
+    half = upper["size"] / 2
+    corners = np.array([[sx * half[0], sy * half[1], 0.0, 1.0] for sx in (-1, 1) for sy in (-1, 1)])
+    c = (np.linalg.inv(lower["T"]) @ upper["T"] @ corners.T).T
+    inside = np.all(np.abs(c[:, :2]) <= lower["size"] / 2 + STACK_MARGIN)
+    return bool(inside and STACK_MIN_HEIGHT < c[:, 2].mean() < MAX_HEIGHT)
+
+
+def same_level(p, q):
+    """True if plane p is at the level of plane q (two RANSAC planes through the same surface, e.g. a tilted
+    one catching a strip of the table): p's centre, in q's frame, is inside q's rectangle and less than
+    STACK_MIN_HEIGHT from q's plane."""
+    c = np.linalg.inv(q["T"]) @ p["T"][:, 3]
+    return bool(np.all(np.abs(c[:2]) <= q["size"] / 2) and abs(c[2]) < STACK_MIN_HEIGHT)
+
+
+def fraction_below(points, plane):
+    """Fraction of the plane's COVERAGE_CELL cells with points under it (BELOW_MIN_DEPTH to MAX_HEIGHT deep).
+
+    The cameras are above the table, so they see (almost) nothing under a table top: only the legs.
+    Under box tops there are their walls and, between the boxes, the table.
+    """
+    p = to_frame(points, plane["T"])
+    half = plane["size"] / 2
+    under = ((p[:, 2] < -BELOW_MIN_DEPTH) & (p[:, 2] > -MAX_HEIGHT) &
+             (np.abs(p[:, 0]) < half[0]) & (np.abs(p[:, 1]) < half[1]))
+    cells = np.unique(np.floor((p[under, :2] + half) / COVERAGE_CELL).astype(int), axis=0)
+    return len(cells) / np.prod(np.ceil(plane["size"] / COVERAGE_CELL))
+
+
+def choose_table(points, candidates, verbose=True):
+    """T_camera0_table and table size of the table: the first candidate (closest to camera 0) that looks like a
+    table top and, with NESTED_CHECK / BELOW_CHECK, is not box tops lying on a lower plane.
+
+    Each candidate is refitted with table_frame() first: RANSAC's plane is often tilted and only catches
+    part of the table, so its raw inliers say little about the shape.
+    """
+    planes = []
+    for t, normal, d in candidates:
+        T, size = table_frame(points, normal, d)
+        coverage, area = table_coverage(points, T, size)
+        planes.append({"t": t, "T": T, "size": size, "coverage": coverage, "area": area,
+                       "shaped": coverage >= MIN_TABLE_FILL and area >= MIN_TABLE_AREA})
+    shaped = [p for p in planes if p["shaped"]]
+
+    for p in planes:                              # closest to camera 0 first
+        where = f"plane at {p['t']:.2f} m from camera 0 ({p['size'][0]:.2f} x {p['size'][1]:.2f} m)"
+        if not p["shaped"]:
+            why = f"not a table top: {100 * p['coverage']:.0f}% covered (< {100 * MIN_TABLE_FILL:.0f}%) or {p['area']:.2f} m^2"
+        elif NESTED_CHECK and any(lies_on(p, q) for q in shaped if q is not p):
+            why = "lies on a lower table-shaped plane: box tops"
+        elif NESTED_CHECK and any(same_level(p, q) and q["area"] > p["area"] for q in shaped if q is not p):
+            why = "a bigger table-shaped plane at the same height covers it: a piece of the same surface"
+        elif BELOW_CHECK and (below := fraction_below(points, p)) > MAX_BELOW_FRACTION:
+            why = f"{100 * below:.0f}% of it has points under it: box tops"
+        else:
+            if verbose:
+                print(f"  table plane: {len(candidates)} candidates, chosen the {where}, {100 * p['coverage']:.0f}% covered")
+            return p["T"], p["size"]
+        if verbose:
+            print(f"  {where} {why}")
+
+    best = max(planes, key=lambda p: p["coverage"])
+    print(f"  WARNING: no candidate passed; using the most covered one ({best['size'][0]:.2f} x {best['size'][1]:.2f} m, "
+          f"{100 * best['coverage']:.0f}% covered)")
+    return best["T"], best["size"]
 
 
 # ---------------------------------------------------------------------------
@@ -179,8 +308,7 @@ def table_frame(points, normal, d):
 # ---------------------------------------------------------------------------
 def segment_objects(aggregated, verbose=True):
     points = np.asarray(aggregated.points)
-    normal, d = find_table_plane(aggregated, verbose=verbose)
-    T_camera0_table, table_size = table_frame(points, normal, d)
+    T_camera0_table, table_size = choose_table(points, find_table_planes(aggregated), verbose=verbose)
 
     # Crop: above the table and within its limits
     p = to_frame(points, T_camera0_table)
@@ -222,6 +350,8 @@ def segment_objects(aggregated, verbose=True):
 
 def euclidean_clusters(cloud, indices):
     """DBSCAN on the given points of the cloud; returns the clusters as index arrays into the cloud."""
+    if len(indices) == 0:       # nothing above the table (or a wrong table): no clusters, instead of labels.max() failing
+        return []
     labels = np.array(cloud.select_by_index(indices).cluster_dbscan(eps=OBJECT_CLUSTER_EPS,
                                                                     min_points=OBJECT_MIN_POINTS))
     clusters = [indices[labels == label] for label in range(labels.max() + 1)]

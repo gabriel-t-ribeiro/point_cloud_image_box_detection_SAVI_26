@@ -10,3 +10,4 @@ explain every part of the code and change it live. So:
 - When there are several ways to do something, list them with pros/cons and let us choose.
 - Point out which parameters we should experiment with ourselves.
 - Our code goes in `gw`. Do not edit `SAVI_26-27/` (professor's material).
+- All results, error tables, plots, and answers to the assignment questions must go in `README.md` (GitHub Pages can be linked as an extra, not a replacement).
