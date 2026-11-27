@@ -8,16 +8,23 @@ The assignment is in [`SAVI_26-27/Trabalho1/readme.md`](SAVI_26-27/Trabalho1/rea
 ```
 AGENTS.md            rules for AI assistants working on this repo
 SAVI_26-27/          professor's course repository (git submodule) – do not edit
-Trabalho1/           our code
-    main.py              entry point: ./main.py --scene <folder> --num_boxes N
-    registration.py      Part 1 – align the cameras (FPFH + RANSAC + ICP)
+docs/                GitHub Pages companion site (interactive extras, not a replacement for this README)
+gw/                  our code
+    main.py                  entry point: ./main.py --scene <folder> --num_boxes N
+    registration.py          Part 1 – align the cameras (FPFH + RANSAC + ICP)
     registration_custom.py   Dinis's hand-written RANSAC, for comparison
-    segmentation.py      Part 2 – table plane, table frame, objects on the table
+    photometry.py            Extra  – gain/bias exposure correction across cameras
+    segmentation.py          Part 2 – table plane, table frame, objects & chromaticity split
     segmentation_plots.py    figures of the table-plane choice (docs/assets/segmentation/)
-    bounding_box.py      Part 3 – base method: z-up bounding box per object
-    evaluation.py        errors against ground_truth.json
+    bounding_box.py          Part 3 – initial box per object (planes / open3d / open3d_minimal)
+    optimization.py          Part 3 – joint nonlinear least-squares box fitting + split search
+    optimization_plots.py    cost & convergence plots
+    evidence.py              Extra  – face-evidence detector for unknown --num_boxes
+    evaluation.py            errors & 3D IoU against ground_truth.json
+    evaluate.py              standalone evaluator & optimization GIF generator
+    benchmark_noise.py       Levels 1 & 2 sensor-noise sweep (bounding box vs. optimization)
     requirements.txt
-    scenes/              scenes generated with the simulator (not committed, see step 3)
+    scenes/                  scenes generated with the simulator (not committed, see step 3)
 ```
 
 ## Tutorial: running the code
@@ -48,7 +55,7 @@ pip install -r gw/requirements.txt
 The scenes are about 40 MB each, so they are not in git. Generate them into `gw`:
 
 ```bash
-cd SAVI_26-27/gw/simulator
+cd SAVI_26-27/Trabalho1/simulator
 ./savi_box_simulator.py --batch configs/level_1.json configs/level_2.json --output ../../../gw/scenes
 cd ../../../gw
 ```
@@ -98,17 +105,60 @@ The parameters are at the top of each module, with a comment saying what they do
 - `segmentation.py`: plane and clustering thresholds (`PLANE_DISTANCE`, `MIN_TABLE_AREA`, `OBJECT_CLUSTER_EPS`, ...).
 - `bounding_box.py`: outlier removal and `PERCENTILE`.
 
-## Current results (simulator, default noise)
+## Pipeline & Results (simulator, default noise)
 
-| | Level 1 (1 box) | Level 2 (3 boxes) |
+An interactive visual companion to this report is available in [`docs/index.html`](docs/index.html). All required methods, results, error tables, plots, and answers are documented below.
+
+### Part 1 — Camera Registration (`gw/registration.py`)
+
+Each RGB-D cloud is captured in its own camera frame. For each camera $i$, we estimate $T_{0,i}$ (camera $i \to$ camera `000`):
+
+1. **Initial estimate:** FPFH features + RANSAC against neighbour $i - 1$, chained as $T_{0,i} = T_{0,i-1} T_{i-1,i}$. RANSAC runs 5 times and distinct solutions are kept as candidates. Camera `007` is also matched directly against camera `000` to close the camera ring.
+2. **Coarse-to-fine ICP:** Point-to-plane ICP (`4 cm` then `1 cm`) against all already-aligned clouds; the candidate with highest fitness wins.
+3. **Global refinement (3 passes):** Every camera — including camera `000` — is refined against all others, then all poses are re-expressed in the refined camera-`000` frame: $T_i \leftarrow T_0^{-1} T_i$.
+
+| Scene | Before ring closure & cam-000 refinement | Now (mean over cameras) |
 |---|---|---|
-| Registration error (mean) | 5.9 mm, 0.27° | 6.6 mm, 0.37° |
-| Segmentation | 1/1 found, precision 0.998, recall 0.94 | 3/3 found, precision 0.99, recall 0.92–0.96 |
-| Bounding box 3D IoU | 0.903 | 0.879 |
+| `level_1` | 5.9 mm / 0.26° | **3.1 mm / 0.10°** |
+| `level_2` | 7.1 mm / 0.40° | **3.0 mm / 0.16°** |
+| `level_3_heights` | 100 mm (camera `007` lost) | **3.6 mm / 0.13°** |
+| `level_3_stacked` | 120 mm (camera `007` lost) | **4.4 mm / 0.19°** |
+| `level_4` | 8.3 mm / 0.36° | **2.7 mm / 0.08°** |
 
-Still to do: the main Part 3 method (fitting with `scipy.optimize.least_squares`), levels 3 and 4, and the robustness items in the GitHub issues.
+*Difficulties solved:* In `level_3_heights` and `level_3_stacked`, RANSAC `007 -> 006` slipped by ~1 m while `007 -> 000` succeeded every time (fixed by ring closure). Leaving camera `000` fixed caused cameras `001`–`007` to agree with each other while drifting ~0.4° relative to `000` (fixed by refining `000` and re-anchoring $T_i \leftarrow T_0^{-1} T_i$).
 
-### Table plane detection (Part 2)
+### Extra — Photometric Correction (`gw/photometry.py`)
+
+When scenes are generated with `--exposure_changes`, each camera $i$ applies an unknown per-image gain and bias to R, G, and B: $c_i = s_i c + b_i$. We estimate each camera **relative to camera `000`** ($s_0 = 1, b_0 = 0$) using `scipy.optimize.least_squares` (`soft_l1`, `f_scale = 0.03`) on overlapping 3D point pairs within `5 mm` after registration (up to 3000 unclipped pairs per camera pair):
+
+$$r_{ij} = c_i - \left[\frac{s_{i0}}{s_{j0}}(c_j - b_{j0}) + b_{i0}\right]$$
+
+Comparing in camera $i$'s raw colour space avoids the trivial scale-shrink bias that occurs when dividing both sides by $s$. Each cloud is then corrected via $\hat{c}_i = \text{clip}((c_i - b_{i0}) / s_{i0}, 0, 1)$.
+
+#### Impact on `level_4` with `--exposure_changes`
+
+| `level_4` (`--exposure_changes`) | Points with no clear colour | Segmentation recall (3 boxes) | Box 3D IoU |
+|---|---|---|---|
+| Without correction | 16.0 % | 0.70 / 0.91 / 0.80 | 0.953 |
+| With correction | **2.9 %** | **0.92 / 0.91 / 0.91** | **0.957** |
+
+#### Estimated vs. Ground-Truth Gain ($s_{i0}$) and Bias ($b_{i0}$) on `level_4`
+
+| Image | $s$ (estimated) | $s$ (ground truth) | $b$ (estimated) | $b$ (ground truth) |
+|---|---:|---:|---:|---:|
+| `001` | 1.025 | 1.027 | +0.017 | +0.016 |
+| `002` | 0.779 | 0.779 | +0.009 | +0.007 |
+| `003` | 0.933 | 0.935 | −0.022 | −0.024 |
+| `004` | 0.917 | 0.921 | −0.081 | −0.084 |
+| `005` | 0.979 | 0.983 | −0.043 | −0.047 |
+| `006` | 0.968 | 0.973 | −0.045 | −0.049 |
+| `007` | 1.129 | 1.179 | +0.061 | +0.044 |
+
+*Note:* Image `007` overlaps `006` and `000` mainly on surfaces with a narrow colour range, where a slightly smaller $s$ with a larger $b$ predicts almost the same colours — the corrected colours are still accurate. On scenes without exposure changes, the solver estimates $s \approx 1, b \approx 0$ and leaves the clouds unchanged.
+
+### Part 2 — Table Plane Detection & Object Segmentation (`gw/segmentation.py`)
+
+#### Table plane detection
 
 The table is the first horizontal plane, closest to camera 000 first, that (after the SVD refit) covers ≥ 60 % of its
 rectangle on a 2 cm grid (`MIN_TABLE_FILL`, with the box footprints filled by `scipy.ndimage.binary_fill_holes`),
@@ -146,7 +196,80 @@ the fitting code did not change.
 Regenerate with `./segmentation_plots.py --scene <scene> --poses true --seed 0 --output_dir ../docs/assets/segmentation`
 (from `gw/`). Interactive version: section 3 of the GitHub Pages site ([`docs/index.html`](docs/index.html#table)).
 
-### Levels 1 & 2: Bounding Box vs. Optimization & Noise Sensitivity
+#### Separating objects on the table (Levels 1–4)
+
+1. **Table frame:** Origin at the centre of the table top, $+z$ up, $+x$ along the long side (`cv2.minAreaRect`).
+2. **Crop:** Keep points more than `8 mm` above the table and inside its footprint.
+3. **Euclidean clustering:** DBSCAN (`cluster_dbscan`, `eps = 1.5 cm`).
+4. **Colour split (Level 4):** Touching boxes of different colours form one geometric cluster. Projecting RGB into chromaticity $(r, g) = (R, G)/(R + G + B)$ removes illumination/shading differences between tops and sides. Real box colours appear as sharp peaks in the 2D chromaticity histogram (2–9 % of cluster points in the peak bin vs. ~0.01 % for mixed seam colours), so a `0.3 %` threshold isolates them. Each point is assigned to its nearest peak within `0.06` and each colour group is clustered again. Single-colour clusters are left untouched, so Levels 1–3 are unaffected.
+
+### Part 3 — Box Fitting & Least-Squares Optimization (`gw/bounding_box.py`, `gw/optimization.py`)
+
+#### Initial box estimate (`--bbox planes` vs. `open3d` / `open3d_minimal`)
+
+Open3D's oriented bounding box (`open3d` / `open3d_minimal`) encloses all points, so extreme noisy points inflate the box and PCA axes can tilt along point-cloud diagonals. Our default initializer (`--bbox planes`) fits each box directly from its faces in the table frame using per-point surface normals:
+- **Top:** histogram peak of vertical-normal points ($|n_z| > 0.95$) in the top `3 cm`, then median within `4 mm`.
+- **Yaw:** circular mean of horizontal wall normals ($|n_z| < 0.3$) via $\text{yaw} = \frac{1}{4}\arg\sum e^{4i\theta}$, followed by a refinement pass dropping normals $> 10^\circ$ off.
+- **Walls:** median position along each wall normal ($|n \cdot \text{axis}| > 0.8$).
+- **Bottom:** table plane (`z = 0`) if within `2 cm`, otherwise 1st percentile.
+
+#### Joint nonlinear least-squares optimization
+
+Each box is parameterized by 7 variables in the table frame: $(x, y, z, \text{yaw}, L, W, H)$. All boxes are optimized jointly with `scipy.optimize.least_squares` (`loss="soft_l1"`, `f_scale = 0.01 m`) combining five residual terms:
+1. **Point-to-surface distance:** For each point $q$ in a box's local frame, with $d = |q| - \frac{1}{2}(L, W, H)$,
+   $$D(q) = \|\max(d, 0)\|_2 + |\min(\max_k d_k, 0)|$$
+   Points take the minimum distance across boxes (no hard outer association loop). Penalizing interior points (the second term) prevents a box from swallowing points at zero cost.
+2. **Face support (box $\to$ points):** $6 \times 6$ sample points on every visible face must have a nearby cloud point. Without this, boxes grow into empty space for free (on `level_4`, three thin slabs covering the footprint achieved IoU `0.142`).
+3. **Non-overlap:** Penetration depth between every pair of boxes via the Separating Axis Theorem (SAT).
+4. **Size regularization:** Small pull on $L + W$ to break ties on unobserved faces.
+5. **Colour residual (Level 4):** $\frac{\sigma_g}{\sigma_c}\|c - c_k\|_2$ ($\sigma_g = 2\text{ mm}, \sigma_c = 0.15$), where a full colour mismatch costs ~`6 mm` — enough to lock the seam between flush boxes without pulling points off their geometric surface.
+
+**Split search (Level 3):** When fewer boxes exist than `--num_boxes`, boxes are added one at a time by testing candidate splits (new box on unexplained points, trimming, horizontal or vertical splits) on a 12 000-point sample, selecting the lowest-cost candidate, and refining the winner on a 60 000-point sample followed by a full-cloud polish.
+
+![level_3_heights: start](docs/assets/optimization/level_3_heights_1_start.png)
+![level_3_heights: split search](docs/assets/optimization/level_3_heights_2_split_search.png)
+![level_3_heights: final fit](docs/assets/optimization/level_3_heights_3_final.png)
+![level_3_heights: cost per iteration](docs/assets/optimization/level_3_heights_4_cost.png)
+
+*End-to-end optimization on `stress_test3` (8 boxes in 4 clusters, mean 3D IoU `0.967`, green = estimated, red = ground truth):*
+
+![stress_test3 optimization animation](docs/assets/optimization/stress_test3_fit.gif)
+
+#### Results across Levels 1–4 (3D IoU, same segmentation and camera poses)
+
+| Scene | `open3d` OBB | `open3d_minimal` OBB | Ours (`planes`) | Least squares (`optimization`) |
+|---|---:|---:|---:|---:|
+| `level_1` | 0.707 | 0.902 | **0.977** | **0.977** |
+| `level_2` | 0.603 | 0.886 | **0.985** | 0.984 |
+| `level_3_aligned` | 0.271 | 0.312 | 0.336 | **0.632** |
+| `level_3_heights` | 0.278 | 0.303 | 0.484 | **0.976** |
+| `level_3_rotated` | 0.190 | 0.201 | 0.279 | **0.977** |
+| `level_3_widths` | 0.224 | 0.284 | 0.309 | **0.967** |
+| `level_3_stacked` | 0.601 | 0.898 | **0.974** | 0.972 |
+| `level_4` | 0.498 | 0.894 | 0.913 | **0.966** |
+
+- **Levels 1 & 2:** One box per cluster with clean faces; `planes` and `optimization` both reach `0.977`–`0.985` IoU and beat Open3D's bounding boxes by `+0.07` to `+0.38`.
+- **Level 3 (same-colour touching boxes):** Every single-box bounding-box method fails on merged clusters (`0.19`–`0.48`), whereas the least-squares split search recovers `level_3_heights` (`0.976`), `level_3_rotated` (`0.977`), `level_3_widths` (`0.967`), and `level_3_stacked` (`0.972`).
+- **Why `level_3_aligned` is fundamentally unsolvable (`0.632`):** Two identical-colour, equal-width, equal-height boxes placed completely flush share coplanar top and side faces. There is no geometric step and no colour boundary in the point cloud, so any split plane along the shared length explains all 3D points with identical cost.
+
+#### Level 4: Colour-Corruption Stress Test (3 Approaches Compared)
+
+To measure how much each Level 4 approach depends on accurate point colours, we randomly corrupted 0 %, 10 %, 20 %, and 30 % of object points before segmentation by assigning them the colour of *another* box, then ran the full pipeline:
+
+| Approach \ Corrupted points | 0 % (real scene) | 10 % | 20 % (stress) | 30 % (stress) |
+|---|---:|---:|---:|---:|
+| 1. Split by colour $\to$ bounding box (`planes`) | 0.913 | 0.919 | **0.819** | **0.463** |
+| 2. Split by colour $\to$ fit each box (fixed association) | **0.966** | 0.963 | 0.640 | 0.243 |
+| 3. Colour in the objective (ours) | **0.966** | **0.966** | 0.642 | 0.462 |
+| Geometry only (no colour term) | 0.959 | 0.959 | 0.561 | 0.253 |
+
+- **Why we keep Approach 3:** Approach 1 only leads at 20–30 % wrong colours (far harsher than simulator noise: after photometric correction only `2.9 %` of points lack a clear colour, mostly at seams). On real scenes it loses `0.053` IoU (`0.913` vs. `0.966`), and on same-colour touching boxes (Level 3) bounding boxes cannot split the cluster at all. At 20–30 % corruption, the drop in Approaches 2 and 3 comes from corrupted initial colour groups rather than the optimizer itself — when initialized from clean boxes, Approach 3 still reaches `0.965`.
+
+![level_4: start](docs/assets/optimization/level_4_1_start.png)
+![level_4: final fit](docs/assets/optimization/level_4_2_final.png)
+![level_4: cost per iteration](docs/assets/optimization/level_4_3_cost.png)
+
+#### Levels 1 & 2: Bounding Box vs. Optimization & Noise Sensitivity
 
 To treat the bounding-box baselines fairly against optimization, `gw/bounding_box.py` applies statistical outlier removal (`remove_statistical_outlier(nb_neighbors=20, std_ratio=2.0)`) before computing `open3d`, `open3d_minimal`, and `planes`.
 
