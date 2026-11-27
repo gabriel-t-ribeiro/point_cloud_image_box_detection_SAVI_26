@@ -461,6 +461,9 @@ def _fit_boxes(
             dists[b], face_data[b] = saved, saved_face
         return jac
 
+    if "points)" not in stage:   # how many points this fit uses: the cost plot divides by it to compare fits
+        stage = f"{stage} ({len(points_table)} points)"
+
     # Called once per accepted iteration, not per objective call: the Jacobian also evaluates the
     # objective 7K times with tiny parameter nudges, not worth drawing.
     # (scipy passes the OptimizeResult because the argument is named intermediate_result.)

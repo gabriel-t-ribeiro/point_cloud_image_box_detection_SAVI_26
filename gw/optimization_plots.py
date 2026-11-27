@@ -1,6 +1,7 @@
 """Plots for nonlinear least-squares box optimization (cost and 7-DOF convergence)."""
 
 import os
+import re
 
 from matplotlib.lines import Line2D
 import matplotlib.pyplot as plt
@@ -24,8 +25,8 @@ def group_history_fits(history):
 
     Returns (fits, winners), where:
       - fits is [(stage, frames, costs, boxes_list), ...]
-      - winners is the set of fit indices that achieved the lowest final cost
-        within each split step ("search: K boxes, candidate ...").
+      - winners is the set of fit indices with the lowest final cost PER POINT in each round of split
+        candidates ("... candidate c/C ..."; a round starts again at candidate 1).
     """
     fits = []
     for entry in history:
@@ -38,34 +39,48 @@ def group_history_fits(history):
         boxes_list.append(entry["boxes"])
 
     winners = set()
-    groups = {}
+    rounds = []
     for idx, (stage, _, costs, _) in enumerate(fits):
-        if ", candidate " in stage:
-            key = stage.split(", candidate ")[0]
-            groups.setdefault(key, []).append((costs[-1], idx))
-    for entries in groups.values():
-        _, best_idx = min(entries)
-        winners.add(best_idx)
+        match = re.search(r"candidate (\d+)/(\d+)", stage)
+        if not match:
+            continue
+        if match.group(1) == "1" or not rounds:
+            rounds.append([])
+        rounds[-1].append((costs[-1] / max(_points_in_label(stage) or 1, 1), idx))
+    for entries in rounds:
+        winners.add(min(entries)[1])
 
     return fits, winners
 
 
+def _points_in_label(stage):
+    """Number of points written in the stage label ("... (12000 points)"), or None."""
+    match = re.search(r"\((\d+) points\)", stage)
+    return int(match.group(1)) if match else None
+
+
 def _stage_points(stage, n_points, search_max_points, final_max_points):
-    if stage.startswith("search:"):
-        return max(min(n_points, search_max_points), 1) if search_max_points else max(n_points, 1)
-    if stage.startswith("final") and "all points" not in stage and final_max_points:
+    """Number of points the fit of this stage used: from its label; for old traces, from the stage name."""
+    in_label = _points_in_label(stage)
+    if in_label:
+        return in_label
+    if "all points" in stage:
+        return max(n_points, 1)
+    if stage.startswith("final") and final_max_points:
         return max(min(n_points, final_max_points), 1)
+    if search_max_points:                                 # search / split candidates of old traces
+        return max(min(n_points, search_max_points), 1)
     return max(n_points, 1)
 
 
-def _fit_style(stage, idx, winners, search_max_points):
+def _fit_style(stage, idx, winners, search_max_points=None):
     if stage.startswith("final"):
-        return "tab:blue", 2.0, "-", 4, "final fit"
+        return "tab:blue", 2.0, "-", 4, "final fit (chosen boxes, more points)"
     if idx in winners:
-        return "tab:green", 1.8, "-", 3, f"chosen split candidate ({search_max_points} pts)"
-    if ", candidate " in stage:
-        return "0.72", 1.0, "-", 2, f"rejected split candidates ({search_max_points} pts)"
-    return "tab:purple", 1.4, "--", 2, f"initial search fit ({search_max_points} pts)"
+        return "tab:green", 1.8, "-", 3, "chosen split candidate (lowest cost)"
+    if "candidate " in stage:
+        return "0.72", 1.0, "-", 2, "rejected split candidates"
+    return "tab:purple", 1.4, "--", 2, "fit before splitting"
 
 
 def _finish_figure(fig, save_path, show):
@@ -89,10 +104,19 @@ def plot_cost_history(history, n_points, search_max_points, final_max_points, sa
     fig, ax = plt.subplots(figsize=(9, 4.5))
     labelled = set()
 
+    previous = None                                   # (last iteration, last cost per point, points) of the previous fit
     for idx, (stage, frames, costs, _) in enumerate(fits):
         n_pts = _stage_points(stage, n_points, search_max_points, final_max_points)
         mean_costs = [c / n_pts for c in costs]
         color, lw, ls, zorder, label = _fit_style(stage, idx, winners, search_max_points)
+        if "all points" in stage and previous is not None:
+            # The polish continues the previous fit on all the points: join them with a dotted line, and mark the
+            # switch (the small jump is real: the mean cost per point is now taken over a different set of points).
+            ax.plot([previous[0], frames[0]], [previous[1], mean_costs[0]], ls=":", lw=1.5, color=color, zorder=zorder)
+            switch = (previous[0] + frames[0]) / 2
+            ax.axvline(switch, color="0.35", ls="--", lw=1.0, zorder=1,
+                       label=f"polish: {previous[2]:,} points → all {n_pts:,}".replace(",", " "))
+        previous = (frames[-1], mean_costs[-1], n_pts)
         ax.plot(
             frames,
             mean_costs,
