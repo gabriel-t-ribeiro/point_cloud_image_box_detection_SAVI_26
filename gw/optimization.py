@@ -210,8 +210,8 @@ def _contacts(boxes_params: np.ndarray, context: np.ndarray | None = None) -> li
     """Stacked boxes: [(i, j, top)] for every box i that rests on box j (top None) or on a context box (top given).
 
     The bottom of a stacked box is never seen (and its face samples are hidden, touching the box below), so
-    only its wall points place it, and they stop a few mm above the seam (edge dropouts, mixed normals): the
-    box ended 2-3.5 mm above its support (stress_test3). Like TABLE_Z_SNAP for the table: a box whose bottom
+    only the few wall points next to the seam place it, among thousands of others: the cost is almost flat
+    over ~5 mm (cube of stress_test3: 0.2 % between 224 and 228 mm), and the box ended 2-5 mm above its support. Like TABLE_Z_SNAP for the table: a box whose bottom
     STARTS within CONTACT_GAP of another box's top, with its centre over that box, rests on it. Decided once per
     fit, from the start; a floating box (nothing under it) is left alone.
     """

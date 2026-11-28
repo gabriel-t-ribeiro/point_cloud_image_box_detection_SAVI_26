@@ -275,13 +275,17 @@ Without `--num_boxes`, `evidence.py` finds the faces (tops and walls, from the p
 
 S2 does nothing for the floating box (the stray points act through the point term) and breaks the small cube on top of the stack: its bottom-face samples were what held its bottom. S3 fixes the floating box alone but adds nothing to S1. S1 also makes the fit faster (fewer stray points to explain).
 
-**3. `stress_test3`: the stacked boxes ended a few mm above the box below.** After S1 the box on box 1 sat `2.2 mm` above it and the small cube `4.8 mm` above its support (true poses; tops within `0.1 mm`). The optimizer has no notion of "resting": the bottom of a stacked box is never seen, its face samples are hidden (they touch the box below), so only the wall points place it — and they stop a few mm above the seam (edge dropouts, mixed normals). A gap costs nothing, so the bottom stays where the walls end. For the table we already assume contact (`TABLE_Z_SNAP`).
+**3. `stress_test3`: the stacked boxes ended a few mm above the box below.** After S1 the box on box 1 sat `2.2 mm` above it and the small cube `4.8 mm` above its support (true poses; tops within `0.1 mm`). The optimizer has no notion of "resting": the bottom of a stacked box is never seen, its face samples are hidden (they touch the box below), so only the few wall points right next to the seam place it, among thousands of others: with the cube's bottom anywhere between `224` and `228 mm` the cost changes by `0.2 %`, and the fit stops somewhere in that flat valley. A gap costs nothing. For the table we already assume contact (`TABLE_Z_SNAP`).
 **Fix:** the same assumption for boxes on boxes. At the start of each fit, `_contacts()` finds every box whose bottom starts within `CONTACT_GAP = 1 cm` of another box's top with its centre over that box (same cluster or a neighbouring one), and `_fit_boxes` adds the residual `CONTACT_WEIGHT · (bottom − top of the support)` (`CONTACT_WEIGHT = 100`). A floating box has nothing under it and is left alone.
 
 | Part 3 only, true poses, same input | `stress_test3` IoU | on box 1: z / H error, IoU | cube on top: z / H error, IoU | floating box | `level_3_stacked` | time, 10 scenes |
 |---|---:|---|---|---|---:|---:|
 | S1, no contact | 0.980 | +2.2/−2.1 mm, 0.968 | +4.8/−4.7 mm, 0.928 | +2.4/−2.4 mm, 0.984 | 0.994 | 30.9 s |
 | **S1 + contact (kept)** | **0.994** | **+0.0/−0.0 mm, 0.999** | **+0.0/+0.0 mm, 0.992** | +2.0/−2.0 mm, 0.986 | **0.999** | 34.0 s |
+
+![stress_test3 stack, side view, without and with the contact residual](docs/assets/optimization/stress_test3_contact.png)
+
+*Side view of the `stress_test3` stack (points in a 6 mm slice through it, true poses; green = fit, red dashed = ground truth). Without contact the box on box 1 sits `2.2 mm` and the cube `4.7 mm` above their supports, although the cube's wall points reach the seam (zoom); with the contact residual both gaps are `0.0 mm`.*
 
 The other 8 scenes are unchanged. (This table and the last column below come from a rebuilt input: Open3D's RANSAC in the segmentation is not seeded, so `stress_test3` without contact gave `0.980` here instead of `0.987`.)
 
