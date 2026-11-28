@@ -290,6 +290,17 @@ S2 does nothing for the floating box (the stray points act through the point ter
 
 The other 8 scenes are unchanged. (This table and the last column below come from a rebuilt input: Open3D's RANSAC in the segmentation is not seeded, so `stress_test3` without contact gave `0.980` here instead of `0.987`.)
 
+**Tested, not kept: weighting each point by its depth noise.** The simulator adds depth noise $\sigma = \texttt{depth\_std}\cdot z^2$ (`savi_box_simulator.py`; $z$ = depth along the camera's optical axis), the usual model of an RGB-D camera, so a point at 1.5 m is 2.25× noisier than one at 1 m. Least squares assumes the same $\sigma$ for every residual; the textbook fix is to divide each residual by its own $\sigma$ (as `GEOMETRY_SIGMA` / `COLOUR_SIGMA` do for the two kinds of error): $r_i \to r_i\,(z_{ref}/z_i)^2$, with $z_{ref}$ the median depth (so the weights average ~1 and `F_SCALE` keeps its meaning). Which camera saw a point is lost in the aggregation, so $z_i$ was its depth in the nearest camera that has it in front (occlusions ignored). Only the distance term was weighted, not the colour term.
+
+| `stress_test3`, Part 3 only | mean IoU | box 1 / box 7 IoU | Part 3 time |
+|---|---:|---:|---:|
+| true poses, no weighting | **0.994** | **0.998 / 0.990** | 25.7 s |
+| true poses, depth weighting | 0.992 | 0.985 / 0.985 | **16.0 s** |
+| estimated poses, no weighting | **0.978** | **0.988 / 0.983** | 20.0 s |
+| estimated poses, depth weighting | 0.977 | 0.979 / 0.978 | **16.0 s** |
+
+On the other 9 scenes (true poses) the IoU changed by at most `0.001`; all 10 took `26.2 s` instead of `35.3 s`. No gain in accuracy, for two reasons: the 2 mm voxel averaging over 8 cameras leaves little random noise (and the weights only vary over about $(1.5/1.0)^2$, while every face has thousands of points), and what is left is mostly camera misalignment — a systematic offset between the clouds, which a random-noise $\sigma$ does not describe. The only gain was speed (down-weighting the noisiest points smooths the cost, so `least_squares` stops sooner), not worth `−0.001` to `−0.013` IoU on some boxes. The two touching boxes 1 (brown) and 7 (purple) are where the end-to-end runs vary: their shared wall moves a few mm with the registration (with the true poses both are `0.99`+), so the colour box is not grown by colour noise or the overlap term.
+
 All 10 scenes, no `--num_boxes`, Part 3 only with the true camera poses (so registration does not change the comparison):
 
 | Scene | boxes found / true | before | + carve per region | + S1 | + contact (current) |
