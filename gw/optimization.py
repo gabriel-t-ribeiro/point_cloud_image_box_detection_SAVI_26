@@ -55,6 +55,8 @@ SIZE_REG_XY = 0.05        # gentle pull on (L + W) only; leaves z and H free for
 OVERLAP_WEIGHT = 500.0    # weight on 3D penetration depth (m) between any two boxes
 MIN_DIM = 0.02            # minimum box side length (m)
 TABLE_Z_SNAP = 0.025      # boxes with z_init < 2.5 cm rest on the table (anchor z = 0)
+CONTACT_GAP = 0.01        # a box whose bottom starts this close to another box's top (centre over it) rests on it ...
+CONTACT_WEIGHT = 100.0    # ... residual CONTACT_WEIGHT * (bottom - top of the support) (0 = off). See _contacts
 FACE_SUPPORT_WEIGHT = 1.0 # weight on face-sample -> nearest data point distance (0 = off; 0.3 too weak for level_4)
 FACE_SAMPLES = 6          # n x n samples per face (6 faces -> 6 n^2 residuals per box)
 FACE_HIDDEN_MARGIN = 0.01 # face samples this close to the table or to another box are unobservable (m)
@@ -202,6 +204,35 @@ def _face_support_residuals(boxes_params: np.ndarray, tree: cKDTree, weight: flo
                 hidden |= _inside_or_on(samples, other, FACE_HIDDEN_MARGIN)
         out.append(np.where(hidden, 0.0, weight * dist))
     return np.concatenate(out)
+
+
+def _contacts(boxes_params: np.ndarray, context: np.ndarray | None = None) -> list:
+    """Stacked boxes: [(i, j, top)] for every box i that rests on box j (top None) or on a context box (top given).
+
+    The bottom of a stacked box is never seen (and its face samples are hidden, touching the box below), so
+    only its wall points place it, and they stop a few mm above the seam (edge dropouts, mixed normals): the
+    box ended 2-3.5 mm above its support (stress_test3). Like TABLE_Z_SNAP for the table: a box whose bottom
+    STARTS within CONTACT_GAP of another box's top, with its centre over that box, rests on it. Decided once per
+    fit, from the start; a floating box (nothing under it) is left alone.
+    """
+    supports = list(enumerate(boxes_params)) + [(None, c) for c in (context if context is not None else [])]
+    out = []
+    for i, b in enumerate(boxes_params):
+        if b[2] < TABLE_Z_SNAP:
+            continue
+        best = None
+        for j, sup in supports:
+            if j == i:
+                continue
+            top = sup[2] + sup[6]
+            c, s = np.cos(sup[3]), np.sin(sup[3])
+            dx, dy = b[0] - sup[0], b[1] - sup[1]
+            over = abs(c * dx + s * dy) <= sup[4] / 2 and abs(-s * dx + c * dy) <= sup[5] / 2
+            if over and abs(b[2] - top) <= CONTACT_GAP and (best is None or abs(b[2] - top) < best[0]):
+                best = (abs(b[2] - top), j, float(top))
+        if best is not None:
+            out.append((i, best[1], best[2] if best[1] is None else None))
+    return out
 
 
 def _box_overlap_depth(b1: np.ndarray, b2: np.ndarray) -> float:
@@ -403,6 +434,7 @@ def _fit_boxes(
     x0 = np.clip(x0, lb + 1e-9, ub - 1e-9)
 
     pairs = [(i, j) for i in range(k) for j in range(i + 1, k)]
+    contacts = _contacts(x0.reshape(k, 7), context) if CONTACT_WEIGHT > 0.0 else []
     tree = support_tree if support_tree is not None else cKDTree(points_table)   # face-support term
     px, py, pz = (np.ascontiguousarray(points_table[:, a]) for a in range(3))
     every_point = np.arange(len(points_table))
@@ -429,6 +461,12 @@ def _fit_boxes(
         if pairs and overlap_weight > 0.0:
             parts.append(np.array(
                 [overlap_weight * _box_overlap_depth(boxes_params[i], boxes_params[j]) for i, j in pairs],
+                dtype=float,
+            ))
+        if contacts:
+            parts.append(np.array(
+                [CONTACT_WEIGHT * (boxes_params[i, 2] - (top if j is None else boxes_params[j, 2] + boxes_params[j, 6]))
+                 for i, j, top in contacts],
                 dtype=float,
             ))
         return np.concatenate(parts)
