@@ -330,7 +330,7 @@
     <h3>The whole fit on stress_test3</h3>
     <figure><img src="assets/optimization/stress_test3_fit.gif" alt="stress_test3: boxes during the optimization" loading="lazy" /><figcaption>stress_test3 (8 boxes in 4 clusters, <code>--num_boxes 8</code>): every cluster gets one box, then the split search adds boxes one at a time to the clusters that need them (each candidate fit is shown, the rejected ones too), and the final fit refines all 8 together — mean IoU 0.967. Green = fit, red = true; 150 of the 498 iterations. Made with <code>./evaluate.py --scene scenes/stress_test3 --gif …</code>.</figcaption></figure>
 
-    <h3 id="unknown-count">Without <code>--num_boxes</code>: two fixes</h3>
+    <h3 id="unknown-count">Without <code>--num_boxes</code>: three fixes</h3>
     <p>Without <code>--num_boxes</code>, <code>evidence.py</code> finds the faces (tops and walls, from the normals) that no box explains, and a cluster gets another box only if a split lowers its cost by more than 30 %.</p>
     <p><strong>level_3_widths — the right split was never tried (IoU 0.25 → 0.99).</strong> One box over the two touching boxes gets a yaw ~2.4° off, so <em>all</em> its walls are unexplained. Clustered again together, the walls join at the corners into one ring around the whole box; the carve candidate keeps the part of the box on the far side of that cluster — and with the cluster everywhere, nothing was left. Only equal halves (stuck: a wall 5 cm away barely pulls under <code>soft_l1</code>) and a z split remained, and the z split won, with one box floating 2 cm above the other. The cost was right all along (true boxes 0.015 vs stacked 0.225): we now try one carve per region of unexplained faces, and the narrow box's wall gives exactly the true boxes.</p>
     <p><strong>stress_test3 — the floating box's bottom went 8 mm down.</strong> Not the table snap (only for boxes that start below 2.5 cm): no camera sees the bottom of a floating box, so nothing holds that face, and ~100 mixed pixels under its edge pulled it down. We now remove statistical outliers before the fit (S1, the same filter as the bounding box: mean distance to the 20 nearest neighbours above μ + 2σ). We also tried hiding the bottom face (S2) and setting the bottom from the lowest wall points (S3):</p>
@@ -343,21 +343,27 @@
       <tr><td>S1 + S2</td><td class="num bad">0.941</td><td>+2/−2, +2/−2, <span class="bad">+12/−13</span></td><td class="num">17.4 s</td></tr>
       <tr><td>S1 + S3</td><td class="num">0.986</td><td>+2/−2, +3/−3, +2/−2</td><td class="num">16.6 s</td></tr>
     </table></div>
+    <p><strong>stress_test3 — the stacked boxes floated a few mm above the box below.</strong> After S1 the box on box 1 ended 2.2 mm above it and the small cube 4.8 mm above its support, with their tops right. The optimizer has no notion of "resting": a stacked box's bottom is never seen and its face samples are hidden, so only the wall points place it, and they stop a few mm above the seam — a gap costs nothing. For the table we already assume contact; now also for boxes on boxes: a box whose bottom starts within 1 cm of another box's top, with its centre over it, gets the residual <code>CONTACT_WEIGHT · (bottom − top of the support)</code>. A floating box has nothing under it and is left alone.</p>
     <div class="table-wrap"><table>
-      <tr><th>No <code>--num_boxes</code> (true poses)</th><th class="num">found / true</th><th class="num">before</th><th class="num">+ carve per region</th><th class="num">+ S1 (now)</th></tr>
-      <tr><td>level_0_empty</td><td class="num">0 / 0</td><td class="num">1.000</td><td class="num">1.000</td><td class="num">1.000</td></tr>
-      <tr><td>level_1</td><td class="num">1 / 1</td><td class="num">0.998</td><td class="num">0.998</td><td class="num best">0.999</td></tr>
-      <tr><td>level_2</td><td class="num">3 / 3</td><td class="num">0.998</td><td class="num">0.998</td><td class="num best">0.999</td></tr>
-      <tr><td>level_3_aligned</td><td class="num">1 / 2</td><td class="num">0.350</td><td class="num">0.350</td><td class="num">0.350</td></tr>
-      <tr><td>level_3_heights</td><td class="num">2 / 2</td><td class="num">0.989</td><td class="num">0.989</td><td class="num best">0.991</td></tr>
-      <tr><td>level_3_rotated</td><td class="num">2 / 2</td><td class="num">0.999</td><td class="num">0.999</td><td class="num">0.999</td></tr>
-      <tr><td>level_3_widths</td><td class="num">2 / 2</td><td class="num bad">0.252</td><td class="num">0.993</td><td class="num best">0.994</td></tr>
-      <tr><td>level_3_stacked</td><td class="num">2 / 2</td><td class="num">0.993</td><td class="num">0.993</td><td class="num best">0.994</td></tr>
-      <tr><td>level_4</td><td class="num">3 / 3</td><td class="num">0.996</td><td class="num">0.996</td><td class="num best">0.997</td></tr>
-      <tr><td>stress_test3</td><td class="num">8 / 8</td><td class="num">0.978</td><td class="num">0.978</td><td class="num best">0.987</td></tr>
-      <tr><td>time, 10 scenes</td><td></td><td class="num">33.4 s</td><td class="num">32.8 s</td><td class="num best">29.1 s</td></tr>
+      <tr><th>Part 3 only, true poses, same input</th><th class="num">stress_test3 IoU</th><th>on box 1: z / H, IoU</th><th>cube on top: z / H, IoU</th><th class="num">level_3_stacked</th><th class="num">10 scenes</th></tr>
+      <tr><td>S1, no contact</td><td class="num">0.980</td><td><span class="bad">+2.2/−2.1 mm</span>, 0.968</td><td><span class="bad">+4.8/−4.7 mm</span>, 0.928</td><td class="num">0.994</td><td class="num">30.9 s</td></tr>
+      <tr><td><strong>S1 + contact (kept)</strong></td><td class="num best">0.994</td><td><span class="best">+0.0/−0.0 mm</span>, 0.999</td><td><span class="best">+0.0/+0.0 mm</span>, 0.992</td><td class="num best">0.999</td><td class="num">34.0 s</td></tr>
     </table></div>
-    <p>level_3_aligned finds one box: flush, same height and colour, so no face is left unexplained and no box is invented. End to end on stress_test3 (estimated poses): 8/8 boxes, mean IoU 0.965, the floating box 0.928 → 0.953, 83 s in total.</p>
+    <div class="table-wrap"><table>
+      <tr><th>No <code>--num_boxes</code> (true poses)</th><th class="num">found / true</th><th class="num">before</th><th class="num">+ carve per region</th><th class="num">+ S1</th><th class="num">+ contact (now)</th></tr>
+      <tr><td>level_0_empty</td><td class="num">0 / 0</td><td class="num">1.000</td><td class="num">1.000</td><td class="num">1.000</td><td class="num">1.000</td></tr>
+      <tr><td>level_1</td><td class="num">1 / 1</td><td class="num">0.998</td><td class="num">0.998</td><td class="num">0.999</td><td class="num">0.999</td></tr>
+      <tr><td>level_2</td><td class="num">3 / 3</td><td class="num">0.998</td><td class="num">0.998</td><td class="num">0.999</td><td class="num">0.999</td></tr>
+      <tr><td>level_3_aligned</td><td class="num">1 / 2</td><td class="num">0.350</td><td class="num">0.350</td><td class="num">0.350</td><td class="num">0.350</td></tr>
+      <tr><td>level_3_heights</td><td class="num">2 / 2</td><td class="num">0.989</td><td class="num">0.989</td><td class="num">0.991</td><td class="num">0.992</td></tr>
+      <tr><td>level_3_rotated</td><td class="num">2 / 2</td><td class="num">0.999</td><td class="num">0.999</td><td class="num">0.999</td><td class="num">0.999</td></tr>
+      <tr><td>level_3_widths</td><td class="num">2 / 2</td><td class="num bad">0.252</td><td class="num">0.993</td><td class="num">0.994</td><td class="num">0.994</td></tr>
+      <tr><td>level_3_stacked</td><td class="num">2 / 2</td><td class="num">0.993</td><td class="num">0.993</td><td class="num">0.994</td><td class="num best">0.999</td></tr>
+      <tr><td>level_4</td><td class="num">3 / 3</td><td class="num">0.996</td><td class="num">0.996</td><td class="num">0.997</td><td class="num">0.998</td></tr>
+      <tr><td>stress_test3</td><td class="num">8 / 8</td><td class="num">0.978</td><td class="num">0.978</td><td class="num">0.987</td><td class="num best">0.994</td></tr>
+      <tr><td>time, 10 scenes</td><td></td><td class="num">33.4 s</td><td class="num">32.8 s</td><td class="num">29.1 s</td><td class="num">34.0 s</td></tr>
+    </table></div>
+    <p>level_3_aligned finds one box: flush, same height and colour, so no face is left unexplained and no box is invented. End to end on stress_test3 (estimated poses) with all three fixes: 8/8 boxes, mean IoU 0.974, both gaps 0.0 mm (box on box 1 0.950 → 0.981, cube 0.916 → 0.964), 100 s in total.</p>
     <figure><img src="assets/optimization/stress_test3_params.png" alt="stress_test3: box parameters converging over the accepted fits" loading="lazy" /><figcaption>Parameter convergence on stress_test3, over the fits that made the result: each cluster's first fit, the accepted split of each round (a new line starts where the split puts the new box) and the final fit; rejected candidates are left out. Each box is drawn as its distance to its final value, so no ground truth is needed. (Before, only the final fit was plotted: it starts from boxes already fitted, so every line was flat.)</figcaption></figure>
 
     <h3>Results (3D IoU, same segmentation and camera poses)</h3>

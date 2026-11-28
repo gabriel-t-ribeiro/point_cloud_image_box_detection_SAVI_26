@@ -104,7 +104,7 @@ The parameters are at the top of each module, with a comment saying what they do
 - `registration.py`: `FEATURE_VOXEL`, `ICP_VOXEL`, `ICP_THRESHOLDS` (one value per ICP pass), `RANSAC_ATTEMPTS`, `REFINEMENT_PASSES`, and the noise filters `MAX_DEPTH`, `OUTLIER_NEIGHBOURS`, `ICP_ROBUST_KERNEL` (off by default).
 - `segmentation.py`: plane and clustering thresholds (`PLANE_DISTANCE`, `MIN_TABLE_AREA`, `OBJECT_CLUSTER_EPS`, ...).
 - `bounding_box.py`: outlier removal and `PERCENTILE`.
-- `optimization.py`: `OUTLIER_NEIGHBOURS`, `OUTLIER_STD` (flying-pixel filter before the fit, `0` = off), `ACCEPT_COST_DROP`, `RESIDUAL_DBSCAN_EPS`, `F_SCALE`, ...
+- `optimization.py`: `OUTLIER_NEIGHBOURS`, `OUTLIER_STD` (flying-pixel filter before the fit, `0` = off), `CONTACT_GAP`, `CONTACT_WEIGHT` (stacked boxes rest on the box below, `0` = off), `ACCEPT_COST_DROP`, `RESIDUAL_DBSCAN_EPS`, `F_SCALE`, ...
 - `evidence.py`: `FACE_DISTANCE`, `MIN_FACE_POINTS` (when a face counts as unexplained).
 
 ## Pipeline & Results (simulator, default noise)
@@ -254,7 +254,7 @@ Each box is parameterized by 7 variables in the table frame: $(x, y, z, \text{ya
 - **Level 3 (same-colour touching boxes):** Every single-box bounding-box method fails on merged clusters (`0.19`–`0.48`), whereas the least-squares split search recovers `level_3_heights` (`0.976`), `level_3_rotated` (`0.977`), `level_3_widths` (`0.967`), and `level_3_stacked` (`0.972`).
 - **Why `level_3_aligned` is fundamentally unsolvable (`0.632`):** Two identical-colour, equal-width, equal-height boxes placed completely flush share coplanar top and side faces. There is no geometric step and no colour boundary in the point cloud, so any split plane along the shared length explains all 3D points with identical cost.
 
-#### Unknown number of boxes (no `--num_boxes`): two fixes
+#### Unknown number of boxes (no `--num_boxes`): three fixes
 
 Without `--num_boxes`, `evidence.py` finds the faces (tops and walls, from the point normals) that no box explains, and a cluster gets another box only if a split candidate lowers its cost by more than `ACCEPT_COST_DROP = 30 %`. Two problems showed up on our scenes.
 
@@ -275,29 +275,39 @@ Without `--num_boxes`, `evidence.py` finds the faces (tops and walls, from the p
 
 S2 does nothing for the floating box (the stray points act through the point term) and breaks the small cube on top of the stack: its bottom-face samples were what held its bottom. S3 fixes the floating box alone but adds nothing to S1. S1 also makes the fit faster (fewer stray points to explain).
 
+**3. `stress_test3`: the stacked boxes ended a few mm above the box below.** After S1 the box on box 1 sat `2.2 mm` above it and the small cube `4.8 mm` above its support (true poses; tops within `0.1 mm`). The optimizer has no notion of "resting": the bottom of a stacked box is never seen, its face samples are hidden (they touch the box below), so only the wall points place it — and they stop a few mm above the seam (edge dropouts, mixed normals). A gap costs nothing, so the bottom stays where the walls end. For the table we already assume contact (`TABLE_Z_SNAP`).
+**Fix:** the same assumption for boxes on boxes. At the start of each fit, `_contacts()` finds every box whose bottom starts within `CONTACT_GAP = 1 cm` of another box's top with its centre over that box (same cluster or a neighbouring one), and `_fit_boxes` adds the residual `CONTACT_WEIGHT · (bottom − top of the support)` (`CONTACT_WEIGHT = 100`). A floating box has nothing under it and is left alone.
+
+| Part 3 only, true poses, same input | `stress_test3` IoU | on box 1: z / H error, IoU | cube on top: z / H error, IoU | floating box | `level_3_stacked` | time, 10 scenes |
+|---|---:|---|---|---|---:|---:|
+| S1, no contact | 0.980 | +2.2/−2.1 mm, 0.968 | +4.8/−4.7 mm, 0.928 | +2.4/−2.4 mm, 0.984 | 0.994 | 30.9 s |
+| **S1 + contact (kept)** | **0.994** | **+0.0/−0.0 mm, 0.999** | **+0.0/+0.0 mm, 0.992** | +2.0/−2.0 mm, 0.986 | **0.999** | 34.0 s |
+
+The other 8 scenes are unchanged. (This table and the last column below come from a rebuilt input: Open3D's RANSAC in the segmentation is not seeded, so `stress_test3` without contact gave `0.980` here instead of `0.987`.)
+
 All 10 scenes, no `--num_boxes`, Part 3 only with the true camera poses (so registration does not change the comparison):
 
-| Scene | boxes found / true | before | + carve per region | + S1 (current) |
-|---|---:|---:|---:|---:|
-| `level_0_empty` | 0 / 0 | 1.000 | 1.000 | 1.000 |
-| `level_1` | 1 / 1 | 0.998 | 0.998 | 0.999 |
-| `level_2` | 3 / 3 | 0.998 | 0.998 | 0.999 |
-| `level_3_aligned` | 1 / 2 | 0.350 | 0.350 | 0.350 |
-| `level_3_heights` | 2 / 2 | 0.989 | 0.989 | 0.991 |
-| `level_3_rotated` | 2 / 2 | 0.999 | 0.999 | 0.999 |
-| `level_3_widths` | 2 / 2 | **0.252** | **0.993** | **0.994** |
-| `level_3_stacked` | 2 / 2 | 0.993 | 0.993 | 0.994 |
-| `level_4` | 3 / 3 | 0.996 | 0.996 | 0.997 |
-| `stress_test3` | 8 / 8 | 0.978 | 0.978 | **0.987** |
-| time, all 10 scenes | | 33.4 s | 32.8 s | 29.1 s |
+| Scene | boxes found / true | before | + carve per region | + S1 | + contact (current) |
+|---|---:|---:|---:|---:|---:|
+| `level_0_empty` | 0 / 0 | 1.000 | 1.000 | 1.000 | 1.000 |
+| `level_1` | 1 / 1 | 0.998 | 0.998 | 0.999 | 0.999 |
+| `level_2` | 3 / 3 | 0.998 | 0.998 | 0.999 | 0.999 |
+| `level_3_aligned` | 1 / 2 | 0.350 | 0.350 | 0.350 | 0.350 |
+| `level_3_heights` | 2 / 2 | 0.989 | 0.989 | 0.991 | 0.992 |
+| `level_3_rotated` | 2 / 2 | 0.999 | 0.999 | 0.999 | 0.999 |
+| `level_3_widths` | 2 / 2 | **0.252** | **0.993** | 0.994 | **0.994** |
+| `level_3_stacked` | 2 / 2 | 0.993 | 0.993 | 0.994 | **0.999** |
+| `level_4` | 3 / 3 | 0.996 | 0.996 | 0.997 | 0.998 |
+| `stress_test3` | 8 / 8 | 0.978 | 0.978 | **0.987** | **0.994** |
+| time, all 10 scenes | | 33.4 s | 32.8 s | 29.1 s | 34.0 s |
 
-`level_3_aligned` finds 1 box: the two boxes are flush with the same height and colour, so no face is left unexplained and no box is invented. End to end on `stress_test3` (estimated camera poses, `./main.py --scene scenes/stress_test3`): 8/8 boxes, mean IoU `0.965`, floating box `0.928 → 0.953`, `83 s` in total (registration `64 s`, segmentation `3 s`, boxes `16 s`).
+`level_3_aligned` finds 1 box: the two boxes are flush with the same height and colour, so no face is left unexplained and no box is invented. End to end on `stress_test3` (estimated camera poses, `./main.py --scene scenes/stress_test3`): with S1, 8/8 boxes, mean IoU `0.965`–`0.969`, floating box `0.928 → 0.953`–`0.970`, `83`–`94 s`; with the contact residual too, mean IoU `0.974`, box on box 1 `0.950 → 0.981`, cube `0.916 → 0.964`, both gaps `0.0 mm`, `100 s` in total (registration `72 s`, segmentation `4 s`, boxes `24 s`). The two touching boxes on the table lost ~0.015 in that run (their shared wall moved 4 mm): registration noise, since with the true poses both improve with contact (`0.994 → 0.998`, `0.983 → 0.990`).
 
 **Parameter convergence.** `optimization_params.png` used to show only the final fit, which starts from boxes the search had already fitted, so every line was flat. It now follows the fits that made the result: each cluster's first fit, the accepted split candidate of each round (found in the trace: the candidate whose boxes are where the next fit of that cluster, or the final fit, starts) and the final fit. Each box is drawn as its distance to its final value (log scale), so the plot needs no ground truth:
 
 ![stress_test3: parameter convergence over the accepted fits](docs/assets/optimization/stress_test3_params.png)
 
-*`stress_test3`: cluster 1 starts as one box (Boxes 1–4 together, ~13 cm off) and gains a box at each accepted split (a new line starts where the split puts it); cluster 2 gets its second box at `c2 split 4/8`; the final fit removes the last millimetres. Rejected candidates are left out.*
+*`stress_test3`: cluster 1 starts as one box (Boxes 1–4 together, ~13 cm off) and gains a box at each accepted split (a new line starts where the split puts it); cluster 2 gets its second box at `c2 split 6/8`; in the final fit the stacked boxes settle onto their supports (contact residual) and the last millimetres go. Rejected candidates are left out.*
 
 #### Level 4: Colour-Corruption Stress Test (3 Approaches Compared)
 
