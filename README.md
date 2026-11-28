@@ -15,6 +15,7 @@ gw/                  our code
     registration_custom.py   Dinis's hand-written RANSAC, for comparison
     photometry.py            Extra  – gain/bias exposure correction across cameras
     segmentation.py          Part 2 – table plane, table frame, objects & chromaticity split
+    contact_plot.py          side view of a stack fitted without / with the contact residual (Pages figure)
     segmentation_plots.py    figures of the table-plane choice (docs/assets/segmentation/)
     bounding_box.py          Part 3 – initial box per object (planes / open3d / open3d_minimal)
     optimization.py          Part 3 – joint nonlinear least-squares box fitting + split search
@@ -285,7 +286,7 @@ S2 does nothing for the floating box (the stray points act through the point ter
 
 ![stress_test3 stack, side view, without and with the contact residual](docs/assets/optimization/stress_test3_contact.png)
 
-*Side view of the `stress_test3` stack (points in a 6 mm slice through it, true poses; green = fit, red dashed = ground truth). Without contact the box on box 1 sits `2.2 mm` and the cube `4.7 mm` above their supports, although the cube's wall points reach the seam (zoom); with the contact residual both gaps are `0.0 mm`.*
+*Side view of the `stress_test3` stack (points in a 6 mm slice through it, true poses; green = fit, red dashed = ground truth). Without contact the box on box 1 sits `2.4 mm` and the cube `2.7 mm` above their supports, although the cube's wall points reach the seam (zoom); with the contact residual both gaps are `0.0 mm`. Made with `cd gw && ./contact_plot.py --output ../docs/assets/optimization/stress_test3_contact.png` (~50 s; seeded segmentation, so the gaps differ slightly from the table above).*
 
 The other 8 scenes are unchanged. (This table and the last column below come from a rebuilt input: Open3D's RANSAC in the segmentation is not seeded, so `stress_test3` without contact gave `0.980` here instead of `0.987`.)
 
