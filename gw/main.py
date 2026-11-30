@@ -38,6 +38,7 @@ import optimization
 import photometry
 import registration
 import segmentation
+import evaluation
 
 AGGREGATE_VOXEL = 0.002   # the aggregated cloud has ~2.4M points; 2 mm keeps the detail and is much faster
 
@@ -221,13 +222,21 @@ def main():
         if fig_params is not None:
             plt.close(fig_params)
 
+    gt = evaluation.load_ground_truth(args.scene)
+
     print(f"\nPart 3 - boxes (bounding box: {args.bbox})")
     for box in baseline:
         print(f"  {box}")
+    if gt:
+        evaluation.print_box_errors(bbox_result_boxes, gt, seg.T_camera0_table,
+                                    f"Bounding box errors ({args.bbox})")
 
     print("\nPart 3 - boxes (optimization, geometry + colour)")
     for box in opt_boxes:
         print(f"  {box}")
+    if gt:
+        evaluation.print_box_errors(result_boxes, gt, seg.T_camera0_table,
+                                    "Optimization errors (geometry + colour)")
 
     fixed_result_boxes = bounding_box.boxes_to_result(fixed_boxes, seg.T_camera0_table) if fixed_boxes is not None else None
     geo_result_boxes = bounding_box.boxes_to_result(geo_boxes, seg.T_camera0_table) if geo_boxes is not None else None
@@ -288,7 +297,7 @@ def part_bar(title, total=None, unit=""):
     total=None -> no known end (spinner + counter). print() output appears above the bar.
     Use as `with part_bar(...) as bar:`; bar() advances by one, bar.text("...") sets the message.
     """
-    return alive_bar(total, title=title, title_length=24, spinner="dots_waves", unit=unit, enrich_print=False)
+    return alive_bar(total, title=title, title_length=24, spinner="dots_waves", unit=unit, enrich_print=False, force_tty=True) #force_tty=True
 
 
 def _history_entry(iteration, boxes_params, cost, stage):

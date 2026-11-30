@@ -138,6 +138,7 @@ def main():
     results = {}
     for level_name, num_boxes in [("level_1", 1), ("level_2", 3)]:
         results[level_name] = []
+        details = []  # (title, method boxes, ground truth) for the per-box tables
         print(f"\n### {level_name.replace('_', ' ').title()} ({num_boxes} box{'es' if num_boxes > 1 else ''})\n")
         print("| Noise | Method | Mean IoU | Pos err (mm) | Yaw err (deg) |")
         print("|---|---|---:|---:|---:|")
@@ -154,7 +155,16 @@ def main():
                 iou, pos, yaw = _evaluate(method_boxes[method], gt)
                 row[method] = (iou, pos, yaw)
                 print(f"| {label} | `{method}` | {iou:.3f} | {pos:.1f} | {yaw:.2f} |")
+                details.append((f"{label} - {method}", method_boxes[method], gt))
             results[level_name].append(row)
+
+        # Per-box errors (evaluation.print_box_errors), after the summary table
+        print(f"\n#### {level_name.replace('_', ' ').title()}: per-box errors\n")
+        print("```")
+        for title, boxes, gt in details:
+            T_table = evaluation.fallback_table_frame(gt)
+            evaluation.print_box_errors(boxes, gt, T_table, title)
+        print("```")
 
     fig, axes = plt.subplots(1, 2, figsize=(11, 4.2), sharey=True)
     styles = {
