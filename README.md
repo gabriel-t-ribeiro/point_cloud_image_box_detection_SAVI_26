@@ -18,6 +18,7 @@ gw/                  our code
     photometry_plot.py       Extra figure: the images before / after the exposure correction
     colour_weight_study.py   Level 4: how to weigh colour vs geometry (COLOUR_SIGMA sweep with wrong colours)
     segmentation_result_plot.py  Part 2 figure: the segmented objects over the grey cloud
+    depth_scale_plot.py      Extra figure: what a per-camera depth scale error does to a cloud
     photometry.py            Extra  – gain/bias exposure correction across cameras
     segmentation.py          Part 2 – table plane, table frame, objects & chromaticity split
     contact_plot.py          side view of a stack fitted without / with the contact residual (Pages figure)
@@ -558,6 +559,10 @@ applied before the existing depth noise. Since a pixel's point is $z\,K^{-1}[u, 
 cd SAVI_26-27/Trabalho1/simulator
 ../../../.venv/bin/python savi_box_simulator.py --batch ../../../gw/scenes/level_1/config.json --depth_scale_std 0.01 --output <folder>
 ```
+
+![What a depth scale error does to a cloud](docs/assets/depth_scale/depth_scale_explained.png)
+
+*Left: one camera seen from the side — every point slides along its own ray by $(k-1)\cdot$distance, i.e. the whole cloud is scaled by $k$ around the camera; a plane stays a plane (the table sinks but stays flat), so each camera's table ends up at its own height: the layers in the figures below. Middle: the real size of the shift, 6 mm at 1.2 m for $k = 1.005$, 24 mm for $k = 1.02$. Right: two cameras with different $k$ see the box at two sizes and places; no rotation + translation can make the copies coincide, so ICP can only compromise. $k$ exaggerated to 1.08 in the drawings. Reproduce from `gw/`: `./depth_scale_plot.py --output ../docs/assets/depth_scale/depth_scale_explained.png`.*
 
 **Results** (same scenes as `level_1` / `level_4`, same seed, so the same $k_i$ in both; one end-to-end run each, `--num_boxes` given, 157–191 s per run):
 
