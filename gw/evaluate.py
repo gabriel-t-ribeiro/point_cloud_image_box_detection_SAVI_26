@@ -308,6 +308,8 @@ def main():
 
         o3d.utility.random.seed(0)
         cloud_names, clouds = registration.load_scene_clouds(args.scene)
+        known = {c["image"] for c in ground_truth["cameras"]}          # skip clouds with no true pose
+        cloud_names, clouds = zip(*[(n, c) for n, c in zip(cloud_names, clouds) if n in known])
         true_transforms = evaluation.true_camera_transforms(ground_truth, cloud_names)
         true_aggregated = registration.aggregate(clouds, true_transforms).voxel_down_sample(AGGREGATE_VOXEL)
         print("\n  Part 2 segmentation on the TRUE poses (evaluation only):")

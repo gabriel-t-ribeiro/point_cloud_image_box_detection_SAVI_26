@@ -58,12 +58,17 @@ def print_registration_errors(names, transforms, ground_truth):
     print("\n  Registration errors vs ground truth")
     print("  image | translation (mm) | rotation (deg)")
     errors = []
+    known = {c["image"] for c in ground_truth["cameras"]}
+    skipped = [n for n in names if n not in known]          # e.g. level_2 has a cloud 008 with no true pose
+    names, transforms = zip(*[(n, T) for n, T in zip(names, transforms) if n in known])
     for name, T, T_true in zip(names, transforms, true_camera_transforms(ground_truth, names)):
         t_err, r_err = compute_registration_error(T, T_true)
         errors.append((t_err, r_err))
         print(f"  {name:>5} | {t_err:16.2f} | {r_err:14.3f}")
     errors = np.array(errors)
     print(f"   mean | {errors[:, 0].mean():16.2f} | {errors[:, 1].mean():14.3f}")
+    if skipped:
+        print(f"  (no true pose for {', '.join(skipped)}: not in the table)")
     return errors
 
 

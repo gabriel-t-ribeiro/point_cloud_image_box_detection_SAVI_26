@@ -12,7 +12,7 @@ docs/                GitHub Pages companion site (interactive extras, not a repl
 gw/                  our code
     main.py                  entry point: ./main.py --scene <folder> --num_boxes N
     registration.py          Part 1 – align the cameras (FPFH + RANSAC + ICP)
-    registration_custom.py   Dinis's hand-written RANSAC, for comparison
+    registration_study.py    Part 1 analysis: background removal, chaining, overlay figure (answers below)
     photometry.py            Extra  – gain/bias exposure correction across cameras
     segmentation.py          Part 2 – table plane, table frame, objects & chromaticity split
     contact_plot.py          side view of a stack fitted without / with the contact residual (Pages figure)
@@ -81,7 +81,6 @@ From inside `gw`:
 | `--scene` | scene folder (required) |
 | `--num_boxes` | number of boxes in the scene (optional: without it the number is decided by the data, see *Unknown number of boxes*) |
 | `--show` | open the 3D windows of each step (close each window to continue) |
-| `--registration custom` | use Dinis's RANSAC instead of Open3D's (for comparison) |
 | `--output` | where to write `result.json` (default: inside the scene folder) |
 
 `./main.py --help` shows the same.
@@ -96,7 +95,7 @@ The program prints, for each part:
 
 It writes `result.json` in the format of the assignment (`cameras` with `T_camera0_camera`, `boxes` with `T_camera0_box`, `length`, `width`, `height`).
 
-A full run takes about 3 minutes per scene (most of it is registration).
+A full run takes about 1.5–2 minutes per scene (most of it is registration).
 
 ### 6. Change parameters
 
@@ -129,6 +128,49 @@ Each RGB-D cloud is captured in its own camera frame. For each camera $i$, we es
 | `level_4` | 8.3 mm / 0.36° | **2.7 mm / 0.08°** |
 
 *Difficulties solved:* In `level_3_heights` and `level_3_stacked`, RANSAC `007 -> 006` slipped by ~1 m while `007 -> 000` succeeded every time (fixed by ring closure). Leaving camera `000` fixed caused cameras `001`–`007` to agree with each other while drifting ~0.4° relative to `000` (fixed by refining `000` and re-anchoring $T_i \leftarrow T_0^{-1} T_i$).
+
+#### Registration error of every camera
+
+Translation (mm) / rotation (°) of every camera vs. the ground truth (rotation error = angle of $R_{est}^T R_{gt}$; camera `000` is the reference, error 0). Default noise, one end-to-end run each (`./main.py`, then `./evaluate.py`):
+
+| Camera | `level_1` | `level_2` | `level_3_aligned` | `level_3_heights` | `level_3_rotated` | `level_3_widths` | `level_3_stacked` | `level_4` | `stress_test3` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `001` | 3.6 / 0.04 | 2.5 / 0.17 | 1.4 / 0.09 | 3.7 / 0.16 | 2.4 / 0.07 | 3.1 / 0.04 | 5.2 / 0.23 | 2.9 / 0.10 | 2.7 / 0.15 |
+| `002` | 4.2 / 0.03 | 4.2 / 0.16 | 2.7 / 0.05 | 3.6 / 0.13 | 3.1 / 0.08 | 3.8 / 0.03 | 5.0 / 0.21 | 4.1 / 0.11 | 2.4 / 0.16 |
+| `003` | 4.0 / 0.04 | 6.1 / 0.23 | 3.8 / 0.12 | 4.4 / 0.17 | 4.5 / 0.11 | 4.0 / 0.06 | 6.2 / 0.22 | 6.2 / 0.17 | 4.3 / 0.19 |
+| `004` | 6.0 / 0.07 | 6.8 / 0.26 | 6.0 / 0.14 | 7.3 / 0.24 | 8.6 / 0.17 | 7.7 / 0.12 | 8.1 / 0.28 | 8.6 / 0.23 | 5.4 / 0.23 |
+| `005` | 1.1 / 0.04 | 2.7 / 0.20 | 1.2 / 0.10 | 3.5 / 0.22 | 3.3 / 0.14 | 1.4 / 0.07 | 4.7 / 0.29 | 3.7 / 0.12 | 4.0 / 0.23 |
+| `006` | 0.8 / 0.04 | 1.2 / 0.14 | 2.2 / 0.09 | 1.3 / 0.16 | 1.3 / 0.11 | 1.0 / 0.06 | 2.3 / 0.20 | 5.3 / 0.10 | 2.1 / 0.17 |
+| `007` | 0.6 / 0.02 | 1.9 / 0.05 | 1.5 / 0.03 | 1.7 / 0.02 | 1.9 / 0.03 | 0.2 / 0.02 | 3.4 / 0.05 | 5.2 / 0.07 | 0.8 / 0.04 |
+| **mean** | **2.5 / 0.03** | **3.2 / 0.15** | **2.4 / 0.08** | **3.2 / 0.14** | **3.1 / 0.09** | **2.6 / 0.05** | **4.4 / 0.19** | **4.5 / 0.11** | **2.7 / 0.15** |
+
+(`level_2` has a ninth cloud, `008`, with no true pose; it is registered but not in the table.) RANSAC is not seeded, so a second run differs by ~1 mm per camera.
+
+![level_1: aggregated cloud with the estimated poses over the one with the true poses](docs/assets/registration/level_1_overlay.png)
+
+*Our aggregated cloud (orange, estimated poses) over the one built with the true poses (blue). Left: our registration — the two clouds coincide (2.5 mm). Right, for comparison: a failed registration (a pruning of the ICP candidates we tried and reverted lost cameras `005`–`007`, ~66° off): the table and the box appear twice, and the side slice shows a ghost wall inside the box. Made with `./registration_study.py overlay --scene scenes/level_1 --result <good>/result.json <bad>/result.json --label ... --output ...`.*
+
+#### Analysis questions (Part 1)
+
+**What happens to ICP if the background is removed, leaving only the table and the boxes? Why?** It gets much worse. Experiment (`./registration_study.py background --scene scenes/level_1 --runs 2`): the same registration from scratch, once with the whole clouds and once with every cloud cropped to the table top and what is on it (36 % of the points; the table region is found with our own registration and segmentation):
+
+| `level_1`, 2 runs | mean error | worst camera | time |
+|---|---:|---:|---:|
+| whole clouds (table + boxes + background) | **2.7–2.8 mm / 0.08°** | 6–7 mm | 154–191 s |
+| only the table and the boxes | 13.9 mm / 0.32° | 35 mm (camera `004`) | 5–9 s |
+
+Point-to-plane ICP minimises the distance of each point *along the normal* of its match. The table top is one large plane: it fixes only 3 of the 6 degrees of freedom (height, roll, pitch), and the cloud can slide along it and turn around its normal at almost no cost. Only the few walls of the box constrain those three, and they are small, partly hidden and symmetric. The background (floor, room walls, furniture) has surfaces in every orientation, so all 6 degrees of freedom are constrained. The cropped clouds are 20× faster, but the in-plane drift adds up along the chain (13.5 mm at `001` → 35 mm at `004`). That is why the assignment asks ICP to use the full cloud.
+
+**What happens to the error when many images are chained? Does the last one align with the first?** Chaining composes the pairwise estimates, $T_{0,i} = T_{0,i-1}\,T_{i-1,i}$, so their errors add up. Experiment (`./registration_study.py chain --scene scenes/level_1`), the chain alone vs. with the refinement passes:
+
+| `level_1` | `001` | `002` | `003` | `004` | `005` | `006` | `007` | mean | last vs. first |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| chain only (`REFINEMENT_PASSES = 0`) | 2.5 | 6.7 | 9.7 | **14.8** | 9.3 | 9.4 | 4.6 | 7.1 mm | 4.6 mm |
+| chain + 3 refinement passes (ours) | 3.1 | 3.6 | 4.4 | 7.4 | 3.1 | 1.1 | 1.8 | **3.1 mm** | **1.8 mm** |
+
+Without anything else the error would keep growing to the last camera, which would not line up with the first (in `level_3_heights` / `level_3_stacked`, before the fixes below, camera `007` was ~1 m off). Two things close the loop: the last camera is also RANSAC-matched directly with camera `000` (*ring closure*), so the error peaks in the middle of the ring (`004`, the camera farthest from `000` both ways) instead of at the end; and the refinement passes re-align every camera — `000` included — against *all* the others, which spreads the remaining error: mean 7.1 → 3.1 mm, worst 14.8 → 7.4 mm, last vs. first 1.8 mm. The per-camera table above has the same shape in every scene (peak at `004`).
+
+**What effect do registration errors have on the aggregated cloud?** Each camera's points are placed with its own pose, so an error in a pose shifts that camera's copy of every surface. A few millimetres make the surfaces thicker and the walls slightly doubled, and the boxes come out a few mm too big or shifted: `level_1` reaches 3D IoU `0.999` with the true poses (Part 3 alone) and `0.977` end to end with our 2.5 mm registration; the shared wall of two touching boxes (`stress_test3`) moves by a few mm from run to run. A lost camera puts a whole rotated copy of the scene in the cloud (figure above, right): ghost walls inside the box and a second table, which the segmentation and the fit then have to explain — `level_1` fell to IoU `0.507` and `level_3_widths` to `0.209` in that run.
 
 ### Extra — Photometric Correction (`gw/photometry.py`)
 
@@ -206,6 +248,26 @@ Regenerate with `./segmentation_plots.py --scene <scene> --poses true --seed 0 -
 3. **Euclidean clustering:** DBSCAN (`cluster_dbscan`, `eps = 1.5 cm`).
 4. **Colour split (Level 4):** Touching boxes of different colours form one geometric cluster. Projecting RGB into chromaticity $(r, g) = (R, G)/(R + G + B)$ removes illumination/shading differences between tops and sides. Real box colours appear as sharp peaks in the 2D chromaticity histogram (2–9 % of cluster points in the peak bin vs. ~0.01 % for mixed seam colours), so a `0.3 %` threshold isolates them. Each point is assigned to its nearest peak within `0.06` and each colour group is clustered again. Single-colour clusters are left untouched, so Levels 1–3 are unaffected.
 
+#### Segmentation results (boxes found, precision, recall)
+
+Measured on the cloud aggregated with the **true** poses, so registration errors do not count (`./evaluate.py --scene <scene> --eval_segmentation`). Each segmented set is matched with the true box that holds most of its points; *precision* = fraction of the set inside that box, *recall* = fraction of that box's points in the set.
+
+| Scene | sets found / true boxes | precision (per set) | recall (per set) |
+|---|---:|---|---|
+| `level_0_empty` | 0 / 0 | — | — |
+| `level_1` | 1 / 1 | 0.998 | 0.945 |
+| `level_2` | 3 / 3 | 0.995, 0.994, 0.995 | 0.957, 0.942, 0.926 |
+| `level_3_aligned` | 1 / 2 | 0.668 | 0.953 |
+| `level_3_heights` | 1 / 2 | 0.753 | 0.963 |
+| `level_3_rotated` | 1 / 2 | 0.589 | 0.951 |
+| `level_3_widths` | 1 / 2 | 0.696 | 0.952 |
+| `level_3_stacked` | 2 / 2 (two colours) | 0.998, 0.998 | 0.924, 0.981 |
+| `level_4` | 3 / 3 (split by colour) | 1.000, 0.999, 0.999 | 0.915, 0.906, 0.907 |
+| `stress_test3` | 4 / 8 | 0.450, 0.728, 0.992, 0.998 | 0.945, 0.949, 1.000, 0.927 |
+
+- **Precision is ~1 whenever a set is one box**, including the colour split of Level 4. It is lower only where a set holds several touching boxes of the same colour (Level 3, two clusters of `stress_test3`): it is then compared with *one* of them. Part 3 splits those sets.
+- **Recall is 0.91–0.96**: the crop keeps points more than 8 mm above the table (the bottom 8 mm of every wall goes, ~5 % of a 15 cm box), and the Level 4 colour split leaves the seam points with no clear colour out of the sets (they go to Part 3 as "no colour" points).
+
 ### Part 3 — Box Fitting & Least-Squares Optimization (`gw/bounding_box.py`, `gw/optimization.py`)
 
 #### Initial box estimate (`--bbox planes` vs. `open3d` / `open3d_minimal`)
@@ -254,6 +316,48 @@ Each box is parameterized by 7 variables in the table frame: $(x, y, z, \text{ya
 - **Levels 1 & 2:** One box per cluster with clean faces; `planes` and `optimization` both reach `0.977`–`0.985` IoU and beat Open3D's bounding boxes by `+0.07` to `+0.38`.
 - **Level 3 (same-colour touching boxes):** Every single-box bounding-box method fails on merged clusters (`0.19`–`0.48`), whereas the least-squares split search recovers `level_3_heights` (`0.976`), `level_3_rotated` (`0.977`), `level_3_widths` (`0.967`), and `level_3_stacked` (`0.972`).
 - **Why `level_3_aligned` is fundamentally unsolvable (`0.632`):** Two identical-colour, equal-width, equal-height boxes placed completely flush share coplanar top and side faces. There is no geometric step and no colour boundary in the point cloud, so any split plane along the shared length explains all 3D points with identical cost.
+
+#### All the error metrics: bounding box vs. least squares
+
+The assignment's base method (Open3D's minimal oriented bounding box, `--bbox open3d_minimal`) against our least-squares fit, end to end with the estimated poses (registration 2.5–4.5 mm in these runs), **without `--num_boxes`**. Mean absolute error over the true boxes that got a matching box (3D IoU matching, box symmetries taken into account for yaw and dimensions); a true box with no match counts as IoU 0.
+
+| Scene | Method | 3D IoU | position (mm) | z (mm) | yaw (°) | length (mm) | width (mm) | height (mm) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| `level_1` | Open3D minimal OBB | 0.892 | 2.7 | 0.1 | 0.07 | 12.0 | 9.0 | 4.0 |
+| `level_1` | **least squares** | **0.976** | 2.0 | 0.1 | 0.06 | 1.3 | 3.7 | 0.1 |
+| `level_2` | Open3D minimal OBB | 0.887 | 2.5 | 0.0 | 0.12 | 9.7 | 8.1 | 4.3 |
+| `level_2` | **least squares** | **0.987** | 0.8 | 0.0 | 0.11 | 1.0 | 0.9 | 0.0 |
+| `level_3_aligned` | Open3D minimal OBB | 0.308 | 73.7 | 0.0 | 0.15 | 17.2 | 159.9 | 4.1 |
+| `level_3_aligned` | **least squares** | **0.334** | 73.6 | 0.0 | 0.12 | 151.9 | 8.8 | 0.0 |
+| `level_3_heights` | Open3D minimal OBB | 0.299 | 79.8 | 0.0 | 0.22 | 10.1 | 168.7 | 3.7 |
+| `level_3_heights` | **least squares** | **0.977** | 1.8 | 0.1 | 0.09 | 1.1 | 1.6 | 0.1 |
+| `level_3_rotated` | Open3D minimal OBB | 0.201 | 132.4 | 0.1 | 3.25 | 280.0 | 49.3 | 4.5 |
+| `level_3_rotated` | **least squares** | **0.970** | 2.2 | 0.1 | 0.03 | 1.3 | 2.2 | 0.1 |
+| `level_3_widths` | Open3D minimal OBB | 0.284 | 90.6 | 0.0 | 0.03 | 186.5 | 12.3 | 4.0 |
+| `level_3_widths` | **least squares** | **0.968** | 1.2 | 0.0 | 0.07 | 2.2 | 3.0 | 0.1 |
+| `level_3_stacked` | Open3D minimal OBB | 0.898 | 2.0 | 1.7 | 0.15 | 8.2 | 6.5 | 4.6 |
+| `level_3_stacked` | **least squares** | **0.978** | 1.6 | 0.1 | 0.17 | 1.9 | 0.4 | 0.1 |
+| `level_4` | Open3D minimal OBB | 0.891 | 3.7 | 0.1 | 0.15 | 4.7 | 10.4 | 3.9 |
+| `level_4` | **least squares** | **0.964** | 1.5 | 0.1 | 0.10 | 0.6 | 4.0 | 0.1 |
+| `stress_test3` | Open3D minimal OBB | 0.150 | 139.8 | 0.2 | 0.42 | 135.8 | 60.1 | 52.2 |
+| `stress_test3` | **least squares** | **0.973** | 1.0 | 0.4 | 0.23 | 0.8 | 1.8 | 0.4 |
+
+- **Where both find the boxes** (Levels 1, 2, 4, `level_3_stacked`), position and yaw are similar; the difference is in the **dimensions**: the bounding box is 5–12 mm too long and wide and ~4 mm too tall (it encloses the noisy points, see question 5 below), the least-squares box is within 0–4 mm (height within 0.1 mm).
+- **Where one cluster holds several boxes** (Level 3, `stress_test3`), the bounding box covers the whole cluster (errors of 10–28 cm) and the second box is missing; the least-squares split recovers them (errors of 1–3 mm), except `level_3_aligned` (flush boxes of the same size and colour: nothing in the data shows the second box, see below).
+- With `--num_boxes 2`, `level_3_aligned` gets `0.632` (table above): the count is then given and the bisection fallback adds the box the data cannot show.
+- Estimated boxes over the true boxes: see the `level_3_heights` and `level_4` figures above (green = ours, red = true) and the `stress_test3` animation.
+
+#### Analysis questions (Part 3)
+
+**1. Can a box grow without the error increasing? In what situations, and why? What did we do?** Yes, with only the point → surface distance: that term only asks every *point* to be near *some* face, never every *face* to have points. So a box can grow at no cost wherever no point would end up farther from its faces: into empty space behind faces no camera sees (the bottom, faces hidden by a neighbouring box), or in a way that keeps the visible faces where the points are — on `level_4` three thin horizontal slabs covering the whole footprint explained the points as well as three boxes (IoU `0.142`). With colour and several boxes, a box can also cover a neighbour's points as long as each point is still near some face (the minimum over the boxes). What we did: (a) **face support**, a second term that samples 6 × 6 points on every *visible* face of every box and penalises the distance to the nearest data point (so empty faces cost; faces on the table or touching another box are not penalised) — the two terms together are a two-sided, Chamfer-like distance; (b) points **inside** a box count by their distance to the nearest face, so a box cannot swallow points; (c) the bottom of a box resting on the table is fixed at `z = 0`, and a stacked box rests on the box below (contact residual); (d) a small pull on $L + W$ for the ties that are left.
+
+**2. Can two boxes occupy the same space? What happens if it is allowed?** Each point takes the *closest* box, so two boxes in the same place explain the points exactly as well as one: a duplicate is free. The search could then add boxes that only copy (or half-overlap) existing ones, and two touching boxes can overlap at their seam to share its points, which shifts both. We add the **penetration depth** of every pair of boxes — the smallest overlap along the 4 horizontal face normals (Separating Axis Theorem) and the vertical axis, 0 if they are apart — weighted by `OVERLAP_WEIGHT = 500`, so overlapping costs far more than any gain; a split is also kept only if it lowers the cost by more than 30 % and every box owns at least 100 points.
+
+**3. Why does this fit not need an outer loop alternating between associating points and optimising?** The association is *inside* the residual function: in every evaluation each point's distance to every box is computed and the point takes the minimum (with colour: the box minimising $(d/\sigma_g)^2 + (c/\sigma_c)^2$). The residuals are then a function of the box parameters alone, so `least_squares` sees the association change as the boxes move — an ICP-style loop (fix the association, optimise, re-associate) is built into one objective. A wrong initial association costs nothing: it is recomputed at the next evaluation. The price is that the cost is only piecewise smooth (it has creases where a point is equidistant from two faces), which the trust-region steps and the `soft_l1` loss handle.
+
+**4. Which points determine each parameter? Does a point in the middle of the box top help to estimate its length?** Each point is closest to one face, and its distance depends only on that face's parameters: a point on the top constrains the top height $z + H$; points on the two long walls constrain the width $W$, the position across them and the yaw; points on the two end walls constrain the length $L$ and the position along it; the yaw is fixed by the walls' directions. A point in the middle of the top is at distance $|q_z - H/2|$ from the box: its derivative with respect to $L$ is **zero**, so it does not help estimate the length (nor $W$, $x$, $y$ or the yaw). Only points near the ends — on the end walls, or top points beyond a wrong end — move $L$. The face-support term adds the converse: top samples beyond the real end have no data and pull $L$ back. This is also why the bottom of a stacked box is undetermined (no face sees it; we fix it with the contact residual) and why a few points can only move the faces they are on.
+
+**5. Why is the bounding box so sensitive to noise? Which points does it use?** It uses only the **extreme points**: Open3D's oriented bounding box encloses every point (its faces lie on the convex hull; the PCA version also takes its axes from the hull's spread, the minimal version searches the smallest-volume box around the hull). One flying pixel, a mixed pixel at an edge, or a bit of the table moves a face out by its whole error, and all the other thousands of points on that face have no say. In the table above it is 5–12 mm too long and wide on every level even after statistical outlier removal, and in the noise study `open3d_minimal` falls from `0.996` (no noise) to `0.888` at the default noise. The least-squares fit uses all the points of a face, each with a bounded influence (`soft_l1`), and our `planes` initial box uses the median wall positions — both stay at `0.965`–`0.994`. The bounding box also cannot split a cluster of touching boxes and knows nothing about faces it does not see.
 
 #### Unknown number of boxes (no `--num_boxes`): three fixes
 
@@ -376,6 +480,20 @@ We generated Level 1 (1 box) and Level 2 (3 separated boxes) scenes with `savi_b
 - **At `3.0x` noise:** Upstream table-plane segmentation breaks down first (`table 3.08 × 1.50 m` on Level 1), limiting all box-fitting methods.
 
 Reproduce from `gw/` with `../.venv/bin/python benchmark_noise.py`.
+
+## Difficulties encountered
+
+The main problems we hit, in pipeline order, and what solved them (details in the sections above):
+
+1. **Registration lost cameras.** RANSAC between neighbours sometimes slid by ~1 m (`007 → 006` in `level_3_heights` / `level_3_stacked`), and with camera `000` fixed the other cameras agreed with each other while drifting ~0.4° from it. Solved with ring closure (the last camera also matched with `000`), several RANSAC attempts with ICP picking the best, and refinement passes that re-align every camera, `000` included. A later speed-up that refined only the best coarse-ICP candidate lost three cameras in 3 of 3 runs on `level_1` (IoU `0.977 → 0.507`), so it was reverted.
+2. **Run-to-run variation.** RANSAC is not seeded, so two runs of the same code differ by ~1 mm in registration and up to ~0.01 in IoU. Small changes to the box fitting were therefore compared on the true poses (Part 3 alone, repeatable), and end-to-end results are single runs.
+3. **The table plane.** RANSAC also finds the floor and the tops of big boxes; the tops of four large boxes formed a plane closer to camera `000` than the table. Solved with a coverage test of the candidate plane (with hole filling), a rule that rejects a plane lying on a larger one, and removal of the floor.
+4. **Colours (Level 4).** The same box looks darker on its sides than on its top, and with `--exposure_changes` every camera sees different colours. Solved with chromaticity (brightness-free colour) peaks and, as an extra, the photometric correction of every image to image `000`.
+5. **Bounding-box oversizing.** Open3D's box encloses the noisy points (questions above). Our initial box uses the median wall positions and the table plane for the bottom.
+6. **Boxes growing for free, overlapping, or splitting wrongly.** The point → surface term alone let thin slabs cover the whole footprint (`level_4`, IoU `0.142`); solved with the face-support term, the overlap penalty and the interior-point penalty.
+7. **Unknown number of boxes.** Deciding when a cluster holds another box needed its own evidence (unexplained faces) and an acceptance test; three bugs followed — the side-by-side split never proposed (`level_3_widths`), flying pixels pulling a floating box down, stacked boxes floating a few mm above their support. `level_3_aligned` stays unsolvable without `--num_boxes`: two flush boxes of the same size and colour look exactly like one.
+8. **Misleading diagnostics.** The first cost plot compared costs over different numbers of points (search on 12 000, final fit on 60 000, polish on all), and the parameter plot showed only the final fit (flat lines); both were redone (cost per point, accepted fits only).
+9. **Time.** Registration takes ~1.5 min per scene, which matters for the 20-minute presentation-day window; ICP uses a 1 cm voxel cloud and the box search a 12 000-point sample.
 
 ## Getting the professor's updates
 

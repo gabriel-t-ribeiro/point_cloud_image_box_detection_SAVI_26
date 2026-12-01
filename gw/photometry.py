@@ -100,6 +100,7 @@ def true_relative_exposure(ground_truth, names):
     if not by_image or names[0] not in by_image:
         return None
     s0, b0 = by_image[names[0]]
-    s = np.array([by_image[n][0] / s0 for n in names])
-    b = np.array([by_image[n][1] - (by_image[n][0] / s0) * b0 for n in names])
+    missing = (np.nan, np.nan)                       # an image with no true photometry (level_2's 008)
+    s = np.array([by_image.get(n, missing)[0] / s0 for n in names])
+    b = np.array([by_image.get(n, missing)[1] - (by_image.get(n, missing)[0] / s0) * b0 for n in names])
     return s, b
