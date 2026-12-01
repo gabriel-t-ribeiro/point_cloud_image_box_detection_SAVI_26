@@ -15,8 +15,6 @@ Pipeline for each camera i (i = 1, 2, ...):
      chain 0 -> 1 -> 2 -> ... does not keep growing: each new cloud is corrected
      against everything we have (question in the assignment: "what happens to the
      error when we chain many images?").
-     When RANSAC gives several candidate poses, the coarse pass runs for all of them
-     and the fine pass only for the best ones (see refine_icp_candidates).
 
 Every point cloud of a scene is in the frame of the camera that acquired it, so
 the camera is at the origin (0, 0, 0). We use that to orient the normals.
@@ -44,8 +42,6 @@ ICP_VOXEL = 0.01              # ICP uses a lighter version of the FULL cloud (ta
 ICP_THRESHOLDS = [0.04, 0.01]  # coarse pass, then fine pass (max correspondence distance)
 ICP_MAX_ITERATIONS = 100
 ICP_ROBUST_KERNEL = 0.0       # Tukey loss scale (m) in ICP; 0 = plain least squares
-COARSE_PRUNE_MARGIN = 0.0     # candidates within this fitness of the best coarse result also get the fine pass
-                              # (0 = only the best; float("inf") = all candidates, i.e. the old behaviour)
 MAX_DEPTH = 0.0               # drop points farther than this from the camera (m); 0 = keep all
 OUTLIER_NEIGHBOURS = 0        # statistical outlier removal (flying pixels); 0 = off
 OUTLIER_STD = 2.0
@@ -168,54 +164,22 @@ def same_pose(T_a, T_b, max_angle_deg=10.0, max_distance=0.1):
     return angle < max_angle_deg and np.linalg.norm(E[:3, 3]) < max_distance
 
 
-def _estimation():
-    if ICP_ROBUST_KERNEL > 0:
-        # Robust kernel: points with a large residual get a small weight (Tukey)
-        return registration.TransformationEstimationPointToPlane(registration.TukeyLoss(k=ICP_ROBUST_KERNEL))
-    return registration.TransformationEstimationPointToPlane()
-
-
-def icp_pass(source, target, threshold, T_initial):
-    """One point-to-plane ICP pass with the given max correspondence distance."""
-    return registration.registration_icp(
-        source, target, threshold, T_initial, _estimation(),
-        registration.ICPConvergenceCriteria(max_iteration=ICP_MAX_ITERATIONS),
-    )
-
-
 def refine_icp(source, target, T_initial):
     """Point-to-plane ICP, coarse to fine. Each pass starts where the previous ended."""
-    T, result = T_initial, None
+    if ICP_ROBUST_KERNEL > 0:
+        # Robust kernel: points with a large residual get a small weight (Tukey)
+        estimation = registration.TransformationEstimationPointToPlane(registration.TukeyLoss(k=ICP_ROBUST_KERNEL))
+    else:
+        estimation = registration.TransformationEstimationPointToPlane()
+    T = T_initial
+    result = None
     for threshold in ICP_THRESHOLDS:
-        result = icp_pass(source, target, threshold, T)
+        result = registration.registration_icp(
+            source, target, threshold, T, estimation,
+            registration.ICPConvergenceCriteria(max_iteration=ICP_MAX_ITERATIONS),
+        )
         T = result.transformation
     return T, result
-
-
-def refine_icp_candidates(source, target, initial_poses):
-    """ICP from several initial poses. Returns (index of the winner, T, ICP result).
-
-    The coarse pass runs for every candidate. The fine passes run only for the candidates whose
-    coarse fitness is within COARSE_PRUNE_MARGIN of the best one (ties included), and the winner is
-    the one with the best final fitness, as before.
-    """
-    if len(initial_poses) == 1:                       # nothing to choose: same as refine_icp
-        T, result = refine_icp(source, target, initial_poses[0])
-        return 0, T, result
-
-    coarse = [icp_pass(source, target, ICP_THRESHOLDS[0], T0) for T0 in initial_poses]
-    best_fitness = max(r.fitness for r in coarse)
-    finalists = [k for k, r in enumerate(coarse) if r.fitness >= best_fitness - COARSE_PRUNE_MARGIN]
-
-    best = None
-    for k in finalists:
-        T, result = coarse[k].transformation, coarse[k]
-        for threshold in ICP_THRESHOLDS[1:]:
-            result = icp_pass(source, target, threshold, T)
-            T = result.transformation
-        if best is None or result.fitness > best[2].fitness:
-            best = (k, T, result)
-    return best
 
 
 # ---------------------------------------------------------------------------
@@ -245,18 +209,19 @@ def register_scene(clouds, names, verbose=True, progress=None):
         neighbours = [i - 1]
         if i == len(clouds) - 1 and i - 1 != 0:
             neighbours.append(0)
-
         candidates = [(j, T_j_i) for j in neighbours
                       for T_j_i in ransac_candidates(features_clouds[i], features_clouds[j],
                                                      features[i], features[j])]
 
         # Refinement: ICP against every cloud already aligned (normals are rotated by transform()).
-        # If RANSAC gave more than one answer, the coarse pass runs for all of them and the fine pass
-        # for the best ones (COARSE_PRUNE_MARGIN); the best ICP fitness wins.
+        # If RANSAC gave more than one answer, keep the one with the best ICP fitness.
         target_icp = merge(aligned_icp)
-        k, T, icp_result = refine_icp_candidates(
-            icp_clouds[i], target_icp, [transforms[j] @ T_j_i for j, T_j_i in candidates])
-        j, T_j_i = candidates[k]
+        best = None
+        for j, T_j_i in candidates:
+            T, icp_result = refine_icp(icp_clouds[i], target_icp, transforms[j] @ T_j_i)
+            if best is None or icp_result.fitness > best[1].fitness:
+                best = (T, icp_result, j, T_j_i)
+        T, icp_result, j, T_j_i = best
 
         if verbose:
             ransac_eval = registration.evaluate_registration(
