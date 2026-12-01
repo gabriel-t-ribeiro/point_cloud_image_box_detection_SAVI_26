@@ -13,6 +13,7 @@ gw/                  our code
     main.py                  entry point: ./main.py --scene <folder> --num_boxes N
     registration.py          Part 1 – align the cameras (FPFH + RANSAC + ICP)
     registration_study.py    Part 1 analysis: background removal, chaining, overlay figure (answers below)
+    segmentation_recall_plot.py  Part 2 figure: where the segmentation loses points (recall)
     photometry.py            Extra  – gain/bias exposure correction across cameras
     segmentation.py          Part 2 – table plane, table frame, objects & chromaticity split
     contact_plot.py          side view of a stack fitted without / with the contact residual (Pages figure)
@@ -266,7 +267,13 @@ Measured on the cloud aggregated with the **true** poses, so registration errors
 | `stress_test3` | 4 / 8 | 0.450, 0.728, 0.992, 0.998 | 0.945, 0.949, 1.000, 0.927 |
 
 - **Precision is ~1 whenever a set is one box**, including the colour split of Level 4. It is lower only where a set holds several touching boxes of the same colour (Level 3, two clusters of `stress_test3`): it is then compared with *one* of them. Part 3 splits those sets.
-- **Recall is 0.91–0.96**: the crop keeps points more than 8 mm above the table (the bottom 8 mm of every wall goes, ~5 % of a 15 cm box), and the Level 4 colour split leaves the seam points with no clear colour out of the sets (they go to Part 3 as "no colour" points).
+- **Recall is 0.91–0.96.** The figure shows where the missed points of each true box go:
+  - **Cut at the table (red):** the crop keeps only points more than `MIN_HEIGHT = 8 mm` above the table. On `level_1` that's 5.5 % of the box's points: ~3.4 % are the bottom 8 mm of the walls, and ~2.1 % are table points that the metric counts as "the box's" because it uses a 5 mm margin around the true box (the spike at 0 mm). Only the first part is a real loss.
+  - **No clear colour (purple, Level 4 only, ~3.5 % more):** the colour split leaves out points whose chromaticity is far from every colour peak. They sit on the **rim of every top** (the peak at 150 mm), not only at the seams between boxes, probably because edge pixels mix the box colour with the table or with the neighbouring box. They aren't lost: they go to Part 3 as "no colour" points.
+
+![Where the segmentation loses points](docs/assets/segmentation_recall.png)
+
+*Height above the table of every point of the true boxes (true poses, log scale), and Level 4 seen from above. Reproduce from `gw/`: `./segmentation_recall_plot.py ../docs/assets/segmentation_recall.png scenes/level_1 scenes/level_4` (~15 s).*
 
 ### Part 3 — Box Fitting & Least-Squares Optimization (`gw/bounding_box.py`, `gw/optimization.py`)
 
