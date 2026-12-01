@@ -27,6 +27,7 @@ See the README.md at the top of the repository for the full tutorial.
 import argparse
 import json
 import os
+import sys
 import time
 
 import numpy as np
@@ -307,7 +308,8 @@ def part_bar(title, total=None, unit=""):
     total=None -> no known end (spinner + counter). print() output appears above the bar.
     Use as `with part_bar(...) as bar:`; bar() advances by one, bar.text("...") sets the message.
     """
-    return alive_bar(total, title=title, title_length=24, spinner="dots_waves", unit=unit, enrich_print=False, force_tty=True) #force_tty=True
+    return alive_bar(total, title=title, title_length=24, spinner="dots_waves", unit=unit, enrich_print=False,
+                     force_tty=sys.stdout.isatty())   # animated in a terminal; piped to a file (| tee log): no redraws, only the final line
 
 
 def _history_entry(iteration, boxes_params, cost, stage):

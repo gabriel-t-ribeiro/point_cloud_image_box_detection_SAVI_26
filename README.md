@@ -16,6 +16,8 @@ gw/                  our code
     segmentation_recall_plot.py  Part 2 figure: where the segmentation loses points (recall)
     level3_ambiguity_plot.py Part 3 figure: Level 3 cases that cannot be solved (cost as the seam moves)
     photometry_plot.py       Extra figure: the images before / after the exposure correction
+    colour_weight_study.py   Level 4: how to weigh colour vs geometry (COLOUR_SIGMA sweep with wrong colours)
+    segmentation_result_plot.py  Part 2 figure: the segmented objects over the grey cloud
     photometry.py            Extra  – gain/bias exposure correction across cameras
     segmentation.py          Part 2 – table plane, table frame, objects & chromaticity split
     contact_plot.py          side view of a stack fitted without / with the contact residual (Pages figure)
@@ -255,6 +257,12 @@ Regenerate with `./segmentation_plots.py --scene <scene> --poses true --seed 0 -
 3. **Euclidean clustering:** DBSCAN (`cluster_dbscan`, `eps = 1.5 cm`).
 4. **Colour split (Level 4):** Touching boxes of different colours form one geometric cluster. Projecting RGB into chromaticity $(r, g) = (R, G)/(R + G + B)$ removes illumination/shading differences between tops and sides. Real box colours appear as sharp peaks in the 2D chromaticity histogram (2–9 % of cluster points in the peak bin vs. ~0.01 % for mixed seam colours), so a `0.3 %` threshold isolates them. Each point is assigned to its nearest peak within `0.06` and each colour group is clustered again. Single-colour clusters are left untouched, so Levels 1–3 are unaffected.
 
+#### What the segmentation returns
+
+![Part 2 output: the segmented objects over the grey cloud](docs/assets/segmentation/segmentation_result.png)
+
+*Aggregated cloud with our camera poses, seen from above in the table frame (the dashed rectangle is the table found). Grey is what the segmentation removes (light: the room, dark: the table); each colour is one set of object points. `level_2`: three separate boxes, three sets. `level_3_heights`: two touching boxes of the same colour stay **one** set (Part 3 splits it). `level_4`: touching boxes of different colours, split into three sets by colour. Reproduce from `gw/`: `./segmentation_result_plot.py --output ../docs/assets/segmentation/segmentation_result.png` (runs our registration, ~1.5 min per scene).*
+
 #### Segmentation results (boxes found, precision, recall)
 
 Measured on the cloud aggregated with the **true** poses, so registration errors do not count (`./evaluate.py --scene <scene> --eval_segmentation`). Each segmented set is matched with the true box that holds most of its points; *precision* = fraction of the set inside that box, *recall* = fraction of that box's points in the set.
@@ -479,6 +487,29 @@ To measure how much each Level 4 approach depends on accurate point colours, we 
 ![level_4: start](docs/assets/optimization/level_4_1_start.png)
 ![level_4: final fit](docs/assets/optimization/level_4_2_final.png)
 ![level_4: cost per iteration](docs/assets/optimization/level_4_3_cost.png)
+
+#### Level 4: how to weigh the geometric and the colour errors (Parte 06, Ex. 3)
+
+Distances (m) and colour differences (chromaticity, no unit) cannot be added as they are. Each error is divided by its **expected size** $\sigma$, so both become "how many $\sigma$ off" and can be summed (the maximum-likelihood weighting for Gaussian noise): a point pays $d/\sigma_g$ for its distance to the box and $c/\sigma_c$ for its colour difference to the box's colour (in metres in the code: $\frac{\sigma_g}{\sigma_c}\,c$).
+
+- $\sigma_g$ = `GEOMETRY_SIGMA` = **2 mm** comes from the sensor: depth noise ~1.5 mm at the table and 2 mm voxels.
+- $\sigma_c$ = `COLOUR_SIGMA` cannot simply be the colour noise. The chromaticity noise of one box is ~0.01, but the colour errors that matter are not noise: mixed pixels at the edges, shadows, exposure, a point of the wrong box. Those are **outliers**, and with $\sigma_c = 0.01$ one wrong-coloured point (difference ~0.47) costs 47 $\sigma$ — like a 9 cm distance — so a few of them pull the boxes off the geometry. $\sigma_c$ is therefore how much we *trust* the colour, and we chose it by experiment: **0.15**, so a full colour mismatch costs like a ~6 mm distance — enough to place the seam between two flush boxes, too little to pull a point off the surface it lies on.
+
+The experiment (`./colour_weight_study.py`, 77 s): `level_4`, true poses, the segmentation and the initial boxes done *before* the colours are corrupted (so only the weighting is tested), `--num_boxes 3`; a fraction of the box points gets the colour of another box. Mean 3D IoU:
+
+| `level_4` | 0 % wrong colours | 10 % | 20 % | 30 % |
+|---|---:|---:|---:|---:|
+| `COLOUR_SIGMA = 0.01` (the chromaticity noise) | 0.997 | 0.876 | 0.652 | 0.653 |
+| `COLOUR_SIGMA = 0.03` | 0.997 | 0.993 | 0.989 | 0.960 |
+| `COLOUR_SIGMA = 0.05` | 0.995 | 0.996 | 0.991 | 0.977 |
+| **`COLOUR_SIGMA = 0.15` (ours)** | **0.998** | **0.996** | **0.995** | **0.995** |
+| `COLOUR_SIGMA = 0.5` | 0.993 | 0.994 | 0.996 | 0.995 |
+| geometry only (no colour term) | 0.991 | 0.991 | 0.991 | 0.991 |
+
+- **Too much weight on colour** ($\sigma_c$ = 0.01–0.05): perfect with clean colours, but wrong colours drag the boxes (0.65 at 20 %).
+- **Too little** ($\sigma_c$ = 0.5, or no colour): robust, but the colour no longer helps to place the seam between the flush boxes (0.991–0.993: the two touching boxes lose ~1 %).
+- **0.15–0.5 is a plateau**; 0.15 is the best with clean colours and stays at 0.995 with 30 % wrong colours. So $\sigma_g$ is physical and $\sigma_c$ is tuned, but not sensitive: any value in the plateau works.
+- With a clean start and the count known, colour adds little here (0.991 → 0.998); its job is the seam. When the colours are wrong *before* the segmentation, what fails is the start (the colour groups), not the weighting — see the stress test above.
 
 #### Levels 1 & 2: Bounding Box vs. Optimization & Noise Sensitivity
 

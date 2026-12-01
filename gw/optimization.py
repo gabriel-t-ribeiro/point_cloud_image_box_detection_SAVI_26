@@ -66,8 +66,8 @@ FACE_HIDDEN_MARGIN = 0.01 # face samples this close to the table or to another b
 GEOMETRY_SIGMA = 0.002    # point-to-surface noise (m): depth noise ~1.5 mm, 2 mm voxels
 # COLOUR_SIGMA is how much a colour can be trusted as evidence of the box, not the chromaticity noise
 # (0.01). Colour only has to break geometric ties (a flush seam); with 0.15 a full colour mismatch
-# (~0.47) costs like a 6 mm distance. Level 4 with 20-30% wrong colours, clean initial boxes:
-# 0.015 -> IoU 0.63, 0.05 -> 0.96, 0.15 -> 0.966 (same as with no wrong colours).
+# (~0.47) costs like a 6 mm distance. colour_weight_study.py (level_4, true poses, clean start, 30 % wrong
+# colours): 0.01 -> IoU 0.65, 0.05 -> 0.98, 0.15 -> 0.995, 0.5 -> 0.995 (but 0.993 with clean colours).
 COLOUR_SIGMA = 0.15
 BOX_COLOUR_DISTANCE = 0.01  # points closer than this to a box (m) give its colour (median)
 

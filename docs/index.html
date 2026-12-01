@@ -282,6 +282,7 @@
       <li><strong>Colour split (level 4):</strong> touching boxes of different colours form one cluster. In chromaticity $(r, g) = (R, G)/(R+G+B)$, which removes the brightness (top and sides of a box are lit differently), each colour is a peak of the 2D histogram: real colours hold 2–9 % of the cluster's points in their peak bin, the mixed colours at the seams 0.01 %, so a 0.3 % threshold separates them. Each point takes the nearest peak (if closer than 0.06) and each colour group is clustered again. A one-colour cluster is left as it is, so levels 1–3 do not change.</li>
     </ol>
     <p>Two touching boxes of the same colour stay one cluster. That is fine: the next step can split it.</p>
+    <figure><img src="assets/segmentation/segmentation_result.png" alt="Part 2 output: the segmented objects over the grey cloud" loading="lazy" /><figcaption>What the segmentation returns (our camera poses, seen from above in the table frame; dashed = the table found). Grey is removed (light: the room, dark: the table); each colour is one set of object points. level_2: three sets. level_3_heights: two touching boxes of the same colour stay one set (Part 3 splits it). level_4: split into three sets by colour. Made with <code>./segmentation_result_plot.py</code>.</figcaption></figure>
     <h3>How good is the segmentation?</h3>
     <p>Measured on the cloud built with the <strong>true</strong> poses, so registration errors do not count (<code>./evaluate.py --eval_segmentation</code>). Each set is matched with the true box holding most of its points; precision = fraction of the set inside that box, recall = fraction of that box's points in the set (the box grown by 5 mm, as the assignment suggests).</p>
     <div class="table-wrap"><table>
@@ -478,6 +479,20 @@
       <figure><img src="assets/optimization/level_4_2_final.png" alt="level_4: final" /><figcaption>level_4 — final fit</figcaption></figure>
     </div>
     <figure><img src="assets/optimization/level_4_3_cost.png" alt="level_4 cost per iteration" /><figcaption>level_4: a single fit (the colour groups already give the 3 boxes) on a 60 000-point sample, converged in about 6 iterations, then 2 polish iterations on all the points (after the dashed line).</figcaption></figure>
+    </details>
+
+    <details open><summary>Level 4: how to weigh the geometric and the colour errors</summary>
+    <p>Each error is divided by its expected size $\sigma$, so both become "how many $\sigma$ off" and can be added: $d/\sigma_g$ for the distance, $c/\sigma_c$ for the colour difference. $\sigma_g$ = 2 mm comes from the sensor (depth noise ~1.5 mm, 2 mm voxels). $\sigma_c$ cannot simply be the chromaticity noise (~0.01): the colour errors that matter are outliers (mixed pixels at edges, shadows, a point of the wrong box), and with 0.01 one wrong colour costs like a 9 cm distance. $\sigma_c$ is how much we <em>trust</em> the colour, chosen by experiment (<code>./colour_weight_study.py</code>: level_4, true poses, clean start, a fraction of the box points given another box's colour):</p>
+    <div class="table-wrap"><table>
+      <tr><th>COLOUR_SIGMA</th><th class="num">0 % wrong</th><th class="num">10 %</th><th class="num">20 %</th><th class="num">30 %</th></tr>
+      <tr><td>0.01 (the colour noise)</td><td class="num">0.997</td><td class="num bad">0.876</td><td class="num bad">0.652</td><td class="num bad">0.653</td></tr>
+      <tr><td>0.03</td><td class="num">0.997</td><td class="num">0.993</td><td class="num">0.989</td><td class="num">0.960</td></tr>
+      <tr><td>0.05</td><td class="num">0.995</td><td class="num">0.996</td><td class="num">0.991</td><td class="num">0.977</td></tr>
+      <tr><td><strong>0.15 (ours)</strong></td><td class="num best">0.998</td><td class="num best">0.996</td><td class="num">0.995</td><td class="num best">0.995</td></tr>
+      <tr><td>0.5</td><td class="num">0.993</td><td class="num">0.994</td><td class="num best">0.996</td><td class="num best">0.995</td></tr>
+      <tr><td>geometry only</td><td class="num">0.991</td><td class="num">0.991</td><td class="num">0.991</td><td class="num">0.991</td></tr>
+    </table></div>
+    <p class="note">Too much weight on colour: wrong colours drag the boxes. Too little: the colour no longer places the seam between flush boxes. 0.15–0.5 is a plateau, so $\sigma_c$ is tuned but not sensitive.</p>
     </details>
 
     <details open><summary>Levels 1 &amp; 2: Bounding Box vs. Optimization across sensor noise</summary>
