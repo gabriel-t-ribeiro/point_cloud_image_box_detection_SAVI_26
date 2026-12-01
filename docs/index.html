@@ -153,6 +153,22 @@
       <tr><td>level_4</td><td>8.3 mm / 0.36°</td><td class="best">2.7 mm / 0.08°</td></tr>
     </table></div>
     <p class="note">The fixes: in two scenes RANSAC 007 → 006 only gave ~1 m slides while 007 → 000 was right every time (hence the ring closure); and with camera 000 never refined, cameras 1–7 agreed with each other but the whole group stayed ~0.4° rotated with respect to 000.</p>
+    <h3>Every camera, and the overlay</h3>
+    <p>Translation / rotation error of every camera against <code>ground_truth.json</code> (one end-to-end run each; the full per-camera table is in the README). The error always peaks at camera <strong>004</strong>, the one farthest from 000 both ways round the ring.</p>
+    <div class="table-wrap"><table>
+      <tr><th>Scene</th><th class="num">mean</th><th class="num">worst camera</th></tr>
+      <tr><td>level_1</td><td class="num">2.5 mm / 0.03°</td><td class="num">6.0 mm (004)</td></tr>
+      <tr><td>level_2</td><td class="num">3.2 mm / 0.15°</td><td class="num">6.8 mm (004)</td></tr>
+      <tr><td>level_3 (5 scenes)</td><td class="num">2.4–4.4 mm / 0.05–0.19°</td><td class="num">6.0–8.6 mm (004)</td></tr>
+      <tr><td>level_4</td><td class="num">4.5 mm / 0.11°</td><td class="num">8.6 mm (004)</td></tr>
+      <tr><td>stress_test3</td><td class="num">2.7 mm / 0.15°</td><td class="num">5.4 mm (004)</td></tr>
+    </table></div>
+    <figure><img src="assets/registration/level_1_overlay.png" alt="level_1: cloud with our poses over the cloud with the true poses" loading="lazy" /><figcaption>The aggregated cloud built with our poses (orange) over the one built with the true poses (blue), seen from above and as a 2 cm side slice. Left: ours — the two coincide (2.5 mm). Right, for comparison: a registration that lost cameras 005–007 (a candidate pruning we tried and reverted): a second table and a ghost wall inside the box. Made with <code>./registration_study.py overlay …</code>.</figcaption></figure>
+    <details><summary>The three questions of Part 1, each with an experiment</summary>
+    <p><strong>Without the background (only the table and the boxes), ICP gets much worse:</strong> 2.7 → 13.9 mm mean, 35 mm at camera 004 (<code>./registration_study.py background</code>). Point-to-plane ICP measures distances along the normals. The table is one plane: it fixes the height and the tilt (3 of the 6 degrees of freedom) but the clouds can still slide along it and turn around its normal at almost no cost; the small, partly hidden box walls barely stop that. The room (floor, walls, furniture) has surfaces facing every way and fixes all six.</p>
+    <p><strong>Chaining adds up the errors:</strong> $T_{0,i} = T_{0,i-1}T_{i-1,i}$. The chain alone (ring closure included) peaks at 14.8 mm at camera 004; the 3 refinement passes bring the mean from 7.1 to 3.1 mm and the last camera ends 1.8 mm from the first (<code>./registration_study.py chain</code>).</p>
+    <p><strong>Registration errors in the aggregated cloud:</strong> each camera's copy of every surface is shifted by its pose error, so walls get thicker or doubled and the boxes come out a few mm off: level_1 is 0.999 IoU with the true poses and 0.977 with ours; with 3 cameras lost it falls to 0.507 (the figure, right).</p>
+    </details>
 
     <!-- ================================================================ 2 -->
     <h2 id="photometry"><span class="step">2</span>Correct the colours</h2>
@@ -167,6 +183,7 @@
       <tr><td>with correction</td><td class="best">2.9 %</td><td class="best">0.92 / 0.91 / 0.91</td><td class="num">0.957</td></tr>
     </table></div>
     <p class="note">The correction mostly gives the segmentation its points back; the IoU hardly changes because the colour split uses chromaticity (which ignores the gain). On scenes without exposure changes it estimates $s \approx 1$, $b \approx 0$ and changes nothing.</p>
+    <figure><img src="assets/photometry/level_4_exposure.png" alt="level_4_exposure: the 8 images as taken and corrected, estimated vs true gain and bias" loading="lazy" /><figcaption>level_4 with exposure changes. Top: the 8 images as the cameras took them — the same table and boxes are brighter in some and darker in others. Middle: the same images corrected to image 000's exposure with our estimated $s_{i0}, b_{i0}$ (the correction <code>main.py</code> applies to the clouds). Bottom: estimated against true gain and bias (<code>ground_truth.json</code>, only to compare). Made with <code>./photometry_plot.py</code>.</figcaption></figure>
     <details><summary>Estimated vs true gain and bias, per image</summary>
     <div class="table-wrap"><table>
       <tr><th>image</th><th class="num">s (ours)</th><th class="num">s (true)</th><th class="num">b (ours)</th><th class="num">b (true)</th></tr>
@@ -265,6 +282,19 @@
       <li><strong>Colour split (level 4):</strong> touching boxes of different colours form one cluster. In chromaticity $(r, g) = (R, G)/(R+G+B)$, which removes the brightness (top and sides of a box are lit differently), each colour is a peak of the 2D histogram: real colours hold 2–9 % of the cluster's points in their peak bin, the mixed colours at the seams 0.01 %, so a 0.3 % threshold separates them. Each point takes the nearest peak (if closer than 0.06) and each colour group is clustered again. A one-colour cluster is left as it is, so levels 1–3 do not change.</li>
     </ol>
     <p>Two touching boxes of the same colour stay one cluster. That is fine: the next step can split it.</p>
+    <h3>How good is the segmentation?</h3>
+    <p>Measured on the cloud built with the <strong>true</strong> poses, so registration errors do not count (<code>./evaluate.py --eval_segmentation</code>). Each set is matched with the true box holding most of its points; precision = fraction of the set inside that box, recall = fraction of that box's points in the set (the box grown by 5 mm, as the assignment suggests).</p>
+    <div class="table-wrap"><table>
+      <tr><th>Scene</th><th class="num">sets / true boxes</th><th>precision</th><th>recall</th></tr>
+      <tr><td>level_1</td><td class="num">1 / 1</td><td>0.998</td><td>0.945</td></tr>
+      <tr><td>level_2</td><td class="num">3 / 3</td><td>0.995, 0.994, 0.995</td><td>0.957, 0.942, 0.926</td></tr>
+      <tr><td>level_3 side by side (4 scenes)</td><td class="num">1 / 2</td><td class="bad">0.59–0.75 (two boxes in one set)</td><td>0.95–0.96</td></tr>
+      <tr><td>level_3_stacked (two colours)</td><td class="num">2 / 2</td><td>0.998, 0.998</td><td>0.924, 0.981</td></tr>
+      <tr><td>level_4</td><td class="num">3 / 3</td><td>1.000, 0.999, 0.999</td><td>0.915, 0.906, 0.907</td></tr>
+      <tr><td>stress_test3</td><td class="num">4 / 8</td><td>0.45, 0.73, 0.99, 1.00</td><td>0.93–1.00</td></tr>
+    </table></div>
+    <p>Precision is ~1 whenever a set is one box; it is low only where a set holds several touching boxes of the same colour, which Part 3 splits. Where does the missing ~5–9 % recall go?</p>
+    <figure><img src="assets/segmentation_recall.png" alt="Where the segmentation loses points" loading="lazy" /><figcaption>Height above the table of every point of the true boxes (log scale), and level_4 from above. <span style="color:#d62728">Red</span>: cut because it is less than 8 mm above the table — about 3.4 % of a box is the bottom of its walls, and about 2 % is table that the metric's 5 mm margin counts as "box" (the spike at 0 mm, not a real loss). <span style="color:#9467bd">Purple</span> (level_4): no clear colour — the rim of every top, where a pixel mixes the box with the table or the neighbouring box; these points still go to Part 3. Part 3 also puts back the cut: a box that starts within 2 cm of the table is extended down to it. Made with <code>./segmentation_recall_plot.py</code>.</figcaption></figure>
 
     <!-- ================================================================ 5 -->
     <h2 id="bbox"><span class="step">5</span>Fit the boxes</h2>
@@ -382,8 +412,56 @@
     <ul>
       <li>Levels 1–2: one box per cluster and clean faces — our planes box is already as good as the fit; both beat the assignment's box by 0.07–0.38.</li>
       <li>Level 3: one cluster holds two boxes, so every bounding box fails; only the least-squares split recovers them.</li>
-      <li>level_3_aligned (same colour, same width and height, flush) cannot be solved: any split explains the points equally well.</li>
+      <li>level_3_aligned (same colour, same width and height, flush) cannot be solved: any split explains the points equally well (<a href="#impossible">below</a>).</li>
     </ul>
+
+    <h3 id="impossible">Level 3 cases that cannot be solved</h3>
+    <p>Two cases carry <strong>no information</strong> about where one box ends and the other starts: two boxes side by side with the same width, height and colour, flush (<code>level_3_aligned</code>), and two boxes of the same colour and footprint stacked (<code>level_3_stacked_same</code>, our scene: 15 cm + 10 cm). To show it, we start from the two <em>true</em> boxes, move only the seam between them, and compute the cost <code>least_squares</code> minimises at each position (no fitting).</p>
+    <figure><img src="assets/optimization/level3_ambiguity.png" alt="Level 3: cost of the fit as the seam between two boxes moves" loading="lazy" /><figcaption>Top: cost against the seam position. Bottom: side view of the points with the true boxes (red, dashed) and the same boxes with the seam moved 4 cm (green). In level_3_heights (a case that can be solved) the moved seam makes the tall box cover empty air: +1366 %. In the other two the green boxes cover exactly the same points as the red ones: the cost changes by less than 0.2 % over ±6 cm. Made with <code>./level3_ambiguity_plot.py</code>.</figcaption></figure>
+    <div class="table-wrap"><table>
+      <tr><th>Scene, <code>--num_boxes 2</code></th><th class="num">bounding box</th><th class="num">least squares</th><th>what the fit does</th></tr>
+      <tr><td>level_3_aligned</td><td class="num">0.336</td><td class="num">0.632</td><td>a seam along the length, not at the true one</td></tr>
+      <tr><td>level_3_stacked_same</td><td class="num">0.295</td><td class="num">0.325</td><td>two 25 cm boxes side by side instead of stacked — also a zero-cost split</td></tr>
+    </table></div>
+    <p>The program warns that the second box was added only because <code>--num_boxes</code> asks for it; without <code>--num_boxes</code> both scenes give one box, the honest answer. Only information that is not in the geometry solves them: a colour difference (level_3_stacked, level 4) or a visible gap or step.</p>
+
+    <details><summary>All the error metrics: the assignment's bounding box vs least squares</summary>
+    <p>Open3D's minimal oriented bounding box (<code>--bbox open3d_minimal</code>) against our fit, end to end with our poses, without <code>--num_boxes</code>. Mean absolute error over the true boxes; a true box with no match counts as IoU 0.</p>
+    <div class="table-wrap"><table>
+      <tr><th>Scene</th><th>Method</th><th class="num">IoU</th><th class="num">position (mm)</th><th class="num">yaw (°)</th><th class="num">L (mm)</th><th class="num">W (mm)</th><th class="num">H (mm)</th></tr>
+      <tr><td>level_1</td><td>bounding box</td><td class="num">0.892</td><td class="num">2.7</td><td class="num">0.07</td><td class="num">12.0</td><td class="num">9.0</td><td class="num">4.0</td></tr>
+      <tr><td></td><td>least squares</td><td class="num best">0.976</td><td class="num">2.0</td><td class="num">0.06</td><td class="num">1.3</td><td class="num">3.7</td><td class="num">0.1</td></tr>
+      <tr><td>level_2</td><td>bounding box</td><td class="num">0.887</td><td class="num">2.5</td><td class="num">0.12</td><td class="num">9.7</td><td class="num">8.1</td><td class="num">4.3</td></tr>
+      <tr><td></td><td>least squares</td><td class="num best">0.987</td><td class="num">0.8</td><td class="num">0.11</td><td class="num">1.0</td><td class="num">0.9</td><td class="num">0.0</td></tr>
+      <tr><td>level_3_heights</td><td>bounding box</td><td class="num">0.299</td><td class="num">79.8</td><td class="num">0.22</td><td class="num">10.1</td><td class="num">168.7</td><td class="num">3.7</td></tr>
+      <tr><td></td><td>least squares</td><td class="num best">0.977</td><td class="num">1.8</td><td class="num">0.09</td><td class="num">1.1</td><td class="num">1.6</td><td class="num">0.1</td></tr>
+      <tr><td>level_3_rotated</td><td>bounding box</td><td class="num">0.201</td><td class="num">132.4</td><td class="num">3.25</td><td class="num">280.0</td><td class="num">49.3</td><td class="num">4.5</td></tr>
+      <tr><td></td><td>least squares</td><td class="num best">0.970</td><td class="num">2.2</td><td class="num">0.03</td><td class="num">1.3</td><td class="num">2.2</td><td class="num">0.1</td></tr>
+      <tr><td>level_3_widths</td><td>bounding box</td><td class="num">0.284</td><td class="num">90.6</td><td class="num">0.03</td><td class="num">186.5</td><td class="num">12.3</td><td class="num">4.0</td></tr>
+      <tr><td></td><td>least squares</td><td class="num best">0.968</td><td class="num">1.2</td><td class="num">0.07</td><td class="num">2.2</td><td class="num">3.0</td><td class="num">0.1</td></tr>
+      <tr><td>level_3_stacked</td><td>bounding box</td><td class="num">0.898</td><td class="num">2.0</td><td class="num">0.15</td><td class="num">8.2</td><td class="num">6.5</td><td class="num">4.6</td></tr>
+      <tr><td></td><td>least squares</td><td class="num best">0.978</td><td class="num">1.6</td><td class="num">0.17</td><td class="num">1.9</td><td class="num">0.4</td><td class="num">0.1</td></tr>
+      <tr><td>level_4</td><td>bounding box</td><td class="num">0.891</td><td class="num">3.7</td><td class="num">0.15</td><td class="num">4.7</td><td class="num">10.4</td><td class="num">3.9</td></tr>
+      <tr><td></td><td>least squares</td><td class="num best">0.964</td><td class="num">1.5</td><td class="num">0.10</td><td class="num">0.6</td><td class="num">4.0</td><td class="num">0.1</td></tr>
+      <tr><td>stress_test3</td><td>bounding box</td><td class="num">0.150</td><td class="num">139.8</td><td class="num">0.42</td><td class="num">135.8</td><td class="num">60.1</td><td class="num">52.2</td></tr>
+      <tr><td></td><td>least squares</td><td class="num best">0.973</td><td class="num">1.0</td><td class="num">0.23</td><td class="num">0.8</td><td class="num">1.8</td><td class="num">0.4</td></tr>
+    </table></div>
+    <p class="note">Where both find the boxes, position and yaw are alike; the bounding box is 5–12 mm too long and wide and ~4 mm too tall (it encloses the noisy points), the fit is within 0–4 mm and its height within 0.1 mm. Where a cluster holds several boxes, the bounding box covers all of them.</p>
+    </details>
+
+    <details><summary>The five questions of Part 3</summary>
+    <ol>
+      <li><strong>Can a box grow without the error growing?</strong> Yes, with only the point → surface distance: it asks every point to be near some face, never every face to have points, so a box grows for free behind faces no camera sees (three thin slabs covering level_4's footprint: IoU 0.142). Fixed with face support (empty visible faces cost), interior points counted by their distance to the nearest face, bottoms on the table or on the box below, and a small pull on $L + W$.</li>
+      <li><strong>Can two boxes occupy the same space?</strong> Each point takes its closest box, so a duplicate box is free and two neighbours can overlap to share the seam. We add the penetration depth of every pair (separating axes: the 4 horizontal face normals and z), weighted 500, and keep a split only if it lowers the cost by more than 30 %.</li>
+      <li><strong>Why no outer loop (associate, then optimise)?</strong> The association is inside the residual: in every evaluation each point takes the box that explains it best, so the residuals depend on the box parameters only and a wrong first association costs nothing. The price: the cost has creases where a point is equally close to two faces.</li>
+      <li><strong>Which points set each parameter?</strong> Each point only moves the face it is closest to: top points the height, long walls the width and yaw, end walls the length. A point in the middle of the top has zero derivative with respect to $L$: it does not help the length.</li>
+      <li><strong>Why is the bounding box so sensitive to noise?</strong> It only uses the extreme points (its faces lie on the convex hull): one flying pixel moves a face by its whole error. The fit uses every point of a face with a bounded influence (<code>soft_l1</code>).</li>
+    </ol>
+    </details>
+
+    <details><summary>Tested, not kept: weighting each point by its depth noise</summary>
+    <p>The simulator's depth noise grows with depth, $\sigma = \texttt{depth\_std}\cdot z^2$, so we tried dividing each point's distance residual by its $\sigma$ (relative to the median depth). stress_test3 with the true poses: 0.994 → 0.992 IoU, 25.7 → 16.0 s; on the other 9 scenes the IoU changed by at most 0.001. No gain in accuracy: the 2 mm voxels over 8 cameras already average the random noise, and what is left is mostly camera misalignment, a systematic offset the weights do not describe. Only faster, not worth the small IoU loss.</p>
+    </details>
     <details open><summary>Level 4 with wrong colours: colour in the objective vs splitting by colour first</summary>
     <p>How much does each approach rely on the colours being right? Before the segmentation we give a fraction of the points above the table — 0 %, 10 %, 20 % or 30 % — the colour of <em>another</em> box (a stress test, harsher than the simulator's colour noise), then run the whole pipeline and measure the 3D IoU. Green = best in its column.</p>
     <div class="table-wrap"><table>

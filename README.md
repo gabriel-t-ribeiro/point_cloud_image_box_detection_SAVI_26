@@ -15,6 +15,7 @@ gw/                  our code
     registration_study.py    Part 1 analysis: background removal, chaining, overlay figure (answers below)
     segmentation_recall_plot.py  Part 2 figure: where the segmentation loses points (recall)
     level3_ambiguity_plot.py Part 3 figure: Level 3 cases that cannot be solved (cost as the seam moves)
+    photometry_plot.py       Extra figure: the images before / after the exposure correction
     photometry.py            Extra  – gain/bias exposure correction across cameras
     segmentation.py          Part 2 – table plane, table frame, objects & chromaticity split
     contact_plot.py          side view of a stack fitted without / with the contact residual (Pages figure)
@@ -188,6 +189,10 @@ Comparing in camera $i$'s raw colour space avoids the trivial scale-shrink bias 
 |---|---|---|---|
 | Without correction | 16.0 % | 0.70 / 0.91 / 0.80 | 0.953 |
 | With correction | **2.9 %** | **0.92 / 0.91 / 0.91** | **0.957** |
+
+![level_4_exposure: the images before and after the correction](docs/assets/photometry/level_4_exposure.png)
+
+*`level_4` with `--exposure_changes`. Top: the 8 images as the cameras took them (the same table and boxes look brighter in some, e.g. `007`, and darker in others, e.g. `004`). Middle: the same images corrected to image `000`'s exposure with our estimated $s_{i0}, b_{i0}$ — the correction `main.py` applies to the clouds' colours, applied here to the images to show it. Bottom: estimated vs. true gain and bias (`ground_truth.json`, only to compare). Reproduce from `gw/`: `./photometry_plot.py --output ../docs/assets/photometry/level_4_exposure.png` (~90 s, it runs our registration first).*
 
 #### Estimated vs. Ground-Truth Gain ($s_{i0}$) and Bias ($b_{i0}$) on `level_4`
 
