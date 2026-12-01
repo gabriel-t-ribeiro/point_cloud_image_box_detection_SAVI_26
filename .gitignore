@@ -2,4 +2,8 @@
 /.idea
 
 __pycache__/
-gw/scenes/noise_study/
+# noise_study: the scenes are 382 MB, keep only each scene's config.json (the assignment asks for the configs)
+gw/scenes/noise_study/*
+!gw/scenes/noise_study/*/
+gw/scenes/noise_study/*/*
+!gw/scenes/noise_study/*/config.json
