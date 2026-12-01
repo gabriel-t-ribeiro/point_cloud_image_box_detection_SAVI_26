@@ -14,6 +14,7 @@ gw/                  our code
     registration.py          Part 1 – align the cameras (FPFH + RANSAC + ICP)
     registration_study.py    Part 1 analysis: background removal, chaining, overlay figure (answers below)
     segmentation_recall_plot.py  Part 2 figure: where the segmentation loses points (recall)
+    level3_ambiguity_plot.py Part 3 figure: Level 3 cases that cannot be solved (cost as the seam moves)
     photometry.py            Extra  – gain/bias exposure correction across cameras
     segmentation.py          Part 2 – table plane, table frame, objects & chromaticity split
     contact_plot.py          side view of a stack fitted without / with the contact residual (Pages figure)
@@ -321,8 +322,29 @@ Each box is parameterized by 7 variables in the table frame: $(x, y, z, \text{ya
 | `level_4` | 0.498 | 0.894 | 0.913 | **0.966** |
 
 - **Levels 1 & 2:** One box per cluster with clean faces; `planes` and `optimization` both reach `0.977`–`0.985` IoU and beat Open3D's bounding boxes by `+0.07` to `+0.38`.
-- **Level 3 (same-colour touching boxes):** Every single-box bounding-box method fails on merged clusters (`0.19`–`0.48`), whereas the least-squares split search recovers `level_3_heights` (`0.976`), `level_3_rotated` (`0.977`), `level_3_widths` (`0.967`), and `level_3_stacked` (`0.972`).
-- **Why `level_3_aligned` is fundamentally unsolvable (`0.632`):** Two identical-colour, equal-width, equal-height boxes placed completely flush share coplanar top and side faces. There is no geometric step and no colour boundary in the point cloud, so any split plane along the shared length explains all 3D points with identical cost.
+- **Level 3 (same-colour touching boxes):** Every single-box bounding-box method fails on merged clusters (`0.19`–`0.48`), whereas the least-squares split search recovers `level_3_heights` (`0.976`), `level_3_rotated` (`0.977`), `level_3_widths` (`0.967`), and `level_3_stacked` (`0.972`). Note that `level_3_stacked` has two colours (so the colour gives the seam); the same-colour stacked case is below.
+
+#### Level 3 cases that cannot be solved (and why)
+
+Two cases have **no information** about where one box ends and the other starts:
+
+1. **`level_3_aligned`: two boxes side by side with the same width and height, flush.** The tops are one plane and the side walls are two planes; nothing in the cloud marks the seam.
+2. **`level_3_stacked_same` (our scene, `gw/configs/level_3_stacked_same.json`): two boxes of the same colour and footprint, one on top of the other** (15 cm + 10 cm). The four walls are continuous from the table to the top; the seam between the boxes is never seen.
+
+The figure checks this with the cost that `least_squares` minimises. Start from the two **true** boxes and move only the seam between them (every other parameter at its true value), then compute the cost for each seam position, without fitting. Where the data says where the seam is (`level_3_heights`, a control case), moving the seam 2 cm raises the cost by 600–800 %; in the two impossible cases the cost changes by less than ±0.2 % over ±6 cm: every seam explains the points equally well (the remaining wiggle is the point noise, far below the 2 % `TIE_TOLERANCE` of the split search).
+
+![Level 3: cost of the fit as the seam moves](docs/assets/optimization/level3_ambiguity.png)
+
+*Top: cost vs. seam position. Bottom: side view of the points with the true boxes (red, dashed) and the same boxes with the seam moved 4 cm (green). On `level_3_heights` the moved seam makes the tall box cover empty air and leaves tall-wall points outside it, so the cost jumps; in the other two the green boxes cover exactly the same points as the red ones. True poses. Reproduce from `gw/`: `./level3_ambiguity_plot.py --output ../docs/assets/optimization/level3_ambiguity.png` (~20 s).*
+
+So with `--num_boxes 2` the optimizer has to place a seam somewhere, and any place is as good as the true one:
+
+| Scene | Bounding box (`planes`) | Least squares | What the fit does |
+|---|---:|---:|---|
+| `level_3_aligned` | 0.336 | 0.632 | a seam along the length, not at the true one |
+| `level_3_stacked_same` | 0.295 | 0.325 | two boxes **side by side**, each 25 cm tall (the true ones are stacked): also a zero-cost split |
+
+On `level_3_stacked_same` the program warns that *"a box was added only because --num_boxes asks for it; the faces seen are explained by its 1 box(es)"* (112 s end to end). Without `--num_boxes`, both scenes give one box, which is the honest answer from the data. These cases are only solvable with information that is not in the geometry: a colour difference (`level_3_stacked`, Level 4) or a visible gap or step.
 
 #### All the error metrics: bounding box vs. least squares
 

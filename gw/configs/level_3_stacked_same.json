@@ -1,0 +1,8 @@
+{
+  "base": "../../SAVI_26-27/Trabalho1/simulator/configs/base.json",
+  "name": "level_3_stacked_same",
+  "boxes": [
+    {"x": 0.0, "y": 0.0, "yaw_deg": 0, "length": 0.3, "width": 0.2, "height": 0.15, "color": [0.7, 0.53, 0.36]},
+    {"x": 0.0, "y": 0.0, "z": 0.15, "yaw_deg": 0, "length": 0.3, "width": 0.2, "height": 0.1, "color": [0.7, 0.53, 0.36]}
+  ]
+}

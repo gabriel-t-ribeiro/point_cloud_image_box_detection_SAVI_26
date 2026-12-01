@@ -222,21 +222,31 @@ def main():
         if fig_params is not None:
             plt.close(fig_params)
 
-    gt = evaluation.load_ground_truth(args.scene)
+    # ground_truth.json is only used to PRINT errors, never to compute the result. On the presentation day it may be
+    # missing, wrong or malformed: whatever happens here must not stop result.json from being written.
+    try:
+        gt = evaluation.load_ground_truth(args.scene)
+    except Exception as error:
+        print(f"\n  ground_truth.json could not be read ({error}): no errors printed")
+        gt = None
+
+    def print_errors(boxes, title):
+        try:
+            evaluation.print_box_errors(boxes, gt, seg.T_camera0_table, title)
+        except Exception as error:
+            print(f"  ground_truth.json could not be used ({type(error).__name__}: {error}): no errors printed")
 
     print(f"\nPart 3 - boxes (bounding box: {args.bbox})")
     for box in baseline:
         print(f"  {box}")
     if gt:
-        evaluation.print_box_errors(bbox_result_boxes, gt, seg.T_camera0_table,
-                                    f"Bounding box errors ({args.bbox})")
+        print_errors(bbox_result_boxes, f"Bounding box errors ({args.bbox})")
 
     print("\nPart 3 - boxes (optimization, geometry + colour)")
     for box in opt_boxes:
         print(f"  {box}")
     if gt:
-        evaluation.print_box_errors(result_boxes, gt, seg.T_camera0_table,
-                                    "Optimization errors (geometry + colour)")
+        print_errors(result_boxes, "Optimization errors (geometry + colour)")
 
     fixed_result_boxes = bounding_box.boxes_to_result(fixed_boxes, seg.T_camera0_table) if fixed_boxes is not None else None
     geo_result_boxes = bounding_box.boxes_to_result(geo_boxes, seg.T_camera0_table) if geo_boxes is not None else None
