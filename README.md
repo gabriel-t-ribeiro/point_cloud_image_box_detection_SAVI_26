@@ -7,7 +7,7 @@ The assignment is in [`SAVI_26-27/Trabalho1/readme.md`](SAVI_26-27/Trabalho1/rea
 
 ```
 AGENTS.md            rules for AI assistants working on this repo
-SAVI_26-27/          professor's course repository (git submodule, our fork): only the simulator's --depth_scale_std is ours
+SAVI_26-27/          professor's course repository (git submodule, our fork): only the simulator's --depth_scale_std and --depth_quant_px are ours
 docs/                GitHub Pages companion site (interactive extras, not a replacement for this README)
 gw/                  our code
     main.py                  entry point: ./main.py --scene <folder> --num_boxes N
@@ -19,6 +19,8 @@ gw/                  our code
     colour_weight_study.py   Level 4: how to weigh colour vs geometry (COLOUR_SIGMA sweep with wrong colours)
     segmentation_result_plot.py  Part 2 figure: the segmented objects over the grey cloud
     depth_scale_plot.py      Extra figure: what a per-camera depth scale error does to a cloud
+    depth_quant_plot.py      Extra figure: depth quantization of a stereo camera
+    sensor_effects_compare.py Extra: depth scale error vs quantization (registration, end to end, true poses)
     photometry.py            Extra  – gain/bias exposure correction across cameras
     segmentation.py          Part 2 – table plane, table frame, objects & chromaticity split
     contact_plot.py          side view of a stack fitted without / with the contact residual (Pages figure)
@@ -547,7 +549,9 @@ We generated Level 1 (1 box) and Level 2 (3 separated boxes) scenes with `savi_b
 
 Reproduce from `gw/` with `../.venv/bin/python benchmark_noise.py`.
 
-## Extra — New simulator effect: per-camera depth scale error
+## Extra — New simulator effects: per-camera depth scale error and depth quantization
+
+### Effect 1: per-camera depth scale error
 
 **The effect.** A real RGB-D camera measures depth with a small calibration error that differs from unit to unit (typically 0.5–2 %: the baseline and focal length of a stereo pair, or the projector of a structured-light camera, are never exactly the nominal ones). The professor's simulator has random noise per pixel (`depth_std`) but every camera measures the right scale on average. We added this effect to the simulator (our fork `SAVI_26-27`, `savi_box_simulator.py`): each image $i$ is a different camera with
 
@@ -587,6 +591,42 @@ cd SAVI_26-27/Trabalho1/simulator
 - **Heights stay right, lengths and widths do not.** The height is measured from the table, and the table and the box top come from the same cameras (both scaled the same way), so it stays within ~1 mm; the walls are seen by different cameras with different $k_i$, so each wall appears several times and the box grows by 5–65 mm.
 - **What would fix it** (not done): estimate one $k_i$ per camera together with its pose — a similarity transform instead of a rigid one (the Umeyama method gives rotation, translation *and* scale in closed form), or the "joint optimization" extra (refine camera poses, their scales and the boxes together). The table plane and the box faces seen by several cameras are exactly the constraints that would pin the $k_i$ down.
 
+### Effect 2: depth quantization (stereo cameras)
+
+**The effect.** A stereo camera (e.g. Intel RealSense) does not measure depth directly: it measures the **disparity** $d$, how far a point shifts between its two images, and converts it, $z = f B / d$ ($f$ focal length in pixels, $B$ baseline between the two lenses). The disparity is measured in steps (its sub-pixel resolution, e.g. 1/8 px), so depth can only take some values — the same idea as quantizing a neural network's weights to 8 or 4 bits, here applied to a measurement. Since $z = fB/d$, the gap between two possible depths grows with the square of the distance:
+
+$$\Delta z \approx \frac{z^2\,\Delta d}{f\,B}$$
+
+7 mm at 1.2 m for $\Delta d$ = 1/8 px ($f$ = 525 px, $B$ = 5 cm), but 4 cm at 3 m and 12 cm at 5 m. We added it to the simulator after the random depth noise (`--depth_quant_px STEP`, `noise.depth_quant_px`, `noise.stereo_baseline`; off by default, scenes then byte-identical to the original).
+
+![Depth quantization](docs/assets/depth_scale/depth_quant_explained.png)
+
+*Top: measured vs true depth (a staircase) and the size of the steps vs distance (dashed: the depth scale shift, for comparison). Bottom: camera 000's points in a 4 cm strip through `level_1`, without and with 0.5 px steps — the flat table and the box top break into short tilted bands with gaps between them (the possible depths), the wall is sheared. Reproduce from `gw/`: `./depth_quant_plot.py --quantized <scene generated with --depth_quant_px 0.5> --output ...`.*
+
+### The two effects compared
+
+Same scenes and seed, both effects at a similar size **at 1.2 m** (where the table and the boxes are). For each scene: our registration end to end, and segmentation + fit alone on the clouds aligned with the **true** poses (`./sensor_effects_compare.py`, 3 min for the 14 scenes, after one `./main.py` run per scene; single runs):
+
+| Scene | Effect | Size at 1.2 m | Registration mean | IoU end to end | IoU, true poses |
+|---|---|---:|---:|---:|---:|
+| `level_1` / `level_4` | none | — | 2.7 / 4.0 mm | 0.978 / 0.936 | 0.999 / 0.998 |
+| `level_1` / `level_4` | depth scale, 0.5 % | 6 mm | 23 / 20 mm | 0.010 / 0.855 | 0.963 / 0.955 |
+| `level_1` / `level_4` | depth scale, 1 % | 12 mm | 35 / 33 mm | 0.891 / 0.734 | 0.929 / 0.914 |
+| `level_1` / `level_4` | depth scale, 2 % | 24 mm | 67 / 64 mm | 0.720 / 0.448 | 0.814 / 0.564 |
+| `level_1` / `level_4` | quantization, 1/8 px | 7 mm | 471 / 383 mm | 0.838 / 0.499 | 0.999 / 0.977 |
+| `level_1` / `level_4` | quantization, 1/4 px | 14 mm | 1501 / 1514 mm | 0.157 / 0.098 | 0.998 / 0.993 |
+| `level_1` / `level_4` | quantization, 1/2 px | 27 mm | 1391 / 1396 mm | 0.021 / 0.096 | 0.992 / 0.978 |
+
+(The end-to-end IoU here is measured in the ground-truth table frame, so it can differ by ~0.01 from what `main.py` prints.)
+
+![Depth scale error vs depth quantization](docs/assets/depth_scale/sensor_effects_compare.png)
+
+The two effects fail in **opposite places**:
+
+- **Depth scale error: the data itself is inconsistent.** Even with the true poses the fit degrades (0.96 → 0.56): the cameras disagree about where the surfaces are, and no pose can fix that. Registration degrades only moderately (20–67 mm) — ICP finds a compromise.
+- **Quantization: the fit does not care, registration collapses.** With the true poses the IoU stays at 0.977–0.999: each camera's steps fall in different places, so the 8 clouds together average them out, like noise. But registration fails already at 1/8 px (cameras off by 0.4–1.5 m). The reason is the $z^2$: registration relies on the **room** (see the background question in Part 1), and the room is 2–5 m away, where the steps are 4–12 cm and the walls and floor become stripes. Check: registering the 1/8 px `level_1` with only the points closer than 1.8 m (38 % of them) gives **7.6 mm** (5 s) instead of 483 mm with all of them; up to 3 m, 1382 mm.
+- **What would fix each one** (not done): for the scale error, a similarity transform per camera (pose + scale, Umeyama) or the joint optimization; for the quantization, weighting or cutting the registration's points by distance (their depth error grows as $z^2$) — although on clean scenes the far room is what makes registration work, so the cut should depend on the sensor.
+
 ## Difficulties encountered
 
 The main problems we hit, in pipeline order, and what solved them (details in the sections above):
@@ -603,7 +643,7 @@ The main problems we hit, in pipeline order, and what solved them (details in th
 
 ## Getting the professor's updates
 
-`SAVI_26-27/` is a git submodule pointing to our fork `gabriel-t-ribeiro/SAVI_26-27` (remote `origin`), whose `upstream` is the professor's repository. The fork has one commit of ours on top of his: the per-camera depth scale error in the simulator (extra, see above). Our pipeline code never goes there (it lives in `gw/`).
+`SAVI_26-27/` is a git submodule pointing to our fork `gabriel-t-ribeiro/SAVI_26-27` (remote `origin`), whose `upstream` is the professor's repository. The fork has our commits on top of his: two new sensor effects in the simulator (depth scale error and depth quantization, extra, see above). Our pipeline code never goes there (it lives in `gw/`).
 
 1. Bring the professor's commits into the fork (his changes are merged with ours; if he edits the same lines of `savi_box_simulator.py`, git stops and the conflict is resolved by hand):
 

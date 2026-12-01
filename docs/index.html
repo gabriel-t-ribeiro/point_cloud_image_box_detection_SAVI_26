@@ -124,7 +124,7 @@
       <a href="#table">3 · Find the table</a>
       <a href="#part2">4 · Separate the objects</a>
       <a href="#bbox">5 · Fit the boxes</a>
-      <a href="#depth-scale">Extra: depth scale</a>
+      <a href="#depth-scale">Extra: sensor effects</a>
       <a href="#commands">Run it</a>
     </nav>
 
@@ -519,7 +519,8 @@
     </details>
 
     <!-- ================================================================ extra: depth scale -->
-    <h2 id="depth-scale">Extra: a new simulator effect — per-camera depth scale error</h2>
+    <h2 id="depth-scale">Extra: new simulator effects — depth scale error and depth quantization</h2>
+    <h3>Effect 1: per-camera depth scale error</h3>
     <p>A real RGB-D camera measures depth with a small calibration error that differs from unit to unit (0.5–2 %). The simulator's noise is random per pixel, but every camera has the right scale on average. We added the effect to the simulator (our fork of <code>SAVI_26-27</code>): each image is a different camera with $z_{measured} = k_i\,z_{true}$, $k_i \sim \mathcal N(1, \texttt{depth\_scale\_std})$, before the usual noise. Scaling $z$ stretches the whole cloud along the camera's rays: 6 mm at 1.2 m for $k_i = 1.005$. The $k_i$ go to <code>ground_truth.json</code>; off by default (then the scenes are byte-identical to the original simulator). <code>./savi_box_simulator.py --batch &lt;config&gt; --depth_scale_std 0.01</code>.</p>
     <figure><img src="assets/depth_scale/depth_scale_explained.png" alt="What a depth scale error does to a cloud" loading="lazy" /><figcaption>Left: every point slides along its own ray — the whole cloud is scaled by $k$ around the camera, so the table sinks but stays flat and each camera's table ends up at its own height. Middle: the real shift, $(k-1)\cdot$distance: 6 mm at 1.2 m for $k = 1.005$. Right: two cameras with different $k$ see the box at two sizes; no rigid motion makes the copies coincide. $k$ exaggerated to 1.08 in the drawings. Made with <code>./depth_scale_plot.py</code>.</figcaption></figure>
     <div class="table-wrap"><table>
@@ -542,6 +543,18 @@
       <li><strong>Segmentation breaks first:</strong> at 0.5 % on level_1 the table appeared in layers, the lowest one was chosen as the table and the other layer became a 1.2 m flat "box" (IoU 0.014). One run each, RANSAC unseeded: which layer wins is partly luck.</li>
       <li><strong>Heights stay right</strong> (the table and the box top come from the same cameras), <strong>lengths and widths grow</strong> by 5–65 mm (each wall is seen by cameras with different $k_i$).</li>
       <li><strong>What would fix it</strong> (not done): a similarity transform per camera (rotation, translation and scale, e.g. Umeyama) instead of a rigid one, or the joint optimization of poses, scales and boxes.</li>
+    </ul>
+
+    <h3>Effect 2: depth quantization (stereo cameras)</h3>
+    <p>A stereo camera measures the disparity $d$ (how far a point shifts between its two images) and converts it, $z = fB/d$. The disparity comes in steps (its sub-pixel resolution, e.g. 1/8 px), so depth can only take some values — the same idea as quantizing a neural network's weights, applied to a measurement. The gap between two possible depths grows with distance², $\Delta z \approx z^2\Delta d/(fB)$: 7 mm at 1.2 m for 1/8 px ($f$ = 525 px, $B$ = 5 cm), 4 cm at 3 m, 12 cm at 5 m. <code>--depth_quant_px STEP</code>; off by default.</p>
+    <figure><img src="assets/depth_scale/depth_quant_explained.png" alt="Depth quantization" loading="lazy" /><figcaption>Top: the staircase, and the size of the steps vs distance (dashed: the depth scale shift). Bottom: camera 000's points in a 4 cm strip through level_1, without and with 0.5 px steps: the table and the box top break into tilted bands with gaps, the wall is sheared. Made with <code>./depth_quant_plot.py</code>.</figcaption></figure>
+    <h3>The two effects compared</h3>
+    <p>Same scenes, both effects at a similar size at 1.2 m, our registration end to end and segmentation + fit alone with the <em>true</em> poses (<code>./sensor_effects_compare.py</code>, single runs):</p>
+    <figure><img src="assets/depth_scale/sensor_effects_compare.png" alt="Depth scale error vs depth quantization" loading="lazy" /><figcaption>Registration error (log scale), IoU end to end, IoU with the true poses, against the size of the effect at 1.2 m. Purple: depth scale error; orange: quantization; solid level_1, dashed level_4.</figcaption></figure>
+    <ul>
+      <li><strong>Depth scale error — the data is inconsistent:</strong> even with the true poses the fit degrades (0.96 → 0.56): the cameras disagree about where the surfaces are. Registration only degrades moderately (20–67 mm).</li>
+      <li><strong>Quantization — the fit doesn't care, registration collapses:</strong> with the true poses the IoU stays at 0.977–0.999 (each camera's steps fall in different places, so the 8 clouds average them out). But registration fails already at 1/8 px (0.4–1.5 m), because it relies on the room, 2–5 m away, where the steps are 4–12 cm. Registering with only the points closer than 1.8 m: <strong>7.6 mm</strong> instead of 483 mm.</li>
+      <li><strong>Fixes</strong> (not done): pose + scale per camera (Umeyama) or joint optimization for the scale error; weighting the registration's points by distance for the quantization.</li>
     </ul>
 
     <!-- ================================================================ run -->
