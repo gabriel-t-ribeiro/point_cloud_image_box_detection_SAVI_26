@@ -242,7 +242,8 @@ def save_optimization_gif(scene_folder, result, ground_truth, names, transforms,
         image = Image.fromarray((np.asarray(vis.capture_screen_float_buffer(do_render=True)) * 255).astype(np.uint8))
         draw = ImageDraw.Draw(image)
         draw.text((14, 10), stage, fill=(20, 20, 20), font=font)
-        draw.text((14, 34), f"iteration {i + 1}/{len(frames)}    green = fit, red = true", fill=(90, 90, 90), font=small)
+        legend = "green = fit, red = true" if ground_truth.get("boxes") else "green = fit"     # no ground truth on test scenes
+        draw.text((14, 34), f"iteration {i + 1}/{len(frames)}    {legend}", fill=(90, 90, 90), font=small)
         images.append(image.quantize(colors=128))
     vis.destroy_window()
 

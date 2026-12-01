@@ -125,6 +125,7 @@
       <a href="#part2">4 · Separate the objects</a>
       <a href="#bbox">5 · Fit the boxes</a>
       <a href="#depth-scale">Extra: sensor effects</a>
+      <a href="#presentation">Presentation day</a>
       <a href="#commands">Run it</a>
     </nav>
 
@@ -273,6 +274,15 @@
       <tr><td>now</td><td class="num best">3/3</td><td>0.963 · 0.959 · 0.967</td><td class="num best">0.963</td></tr>
     </table></div>
     <p class="note">The third run before the fix and the first one now had identical camera poses (3.59 mm / 0.192°): same input — wrong table and no boxes before, right table and 0.963 now. When the old code found the table its fit was just as good (0.965): the fitting code did not change.</p>
+
+    <h3 id="tilted">Tilted table (the professor's simulator, 1 Dec)</h3>
+    <p>The simulator can now tilt the table top (<code>table.tilt_deg</code>, cameras level in the room). A 25° table gave 0 objects; three small fixes in <code>segmentation.py</code>:</p>
+    <ol>
+      <li><strong>Vertical from the floor:</strong> "horizontal" was measured against camera 000's image "up", already ~30° off the room's vertical (the camera looks down), so a 25° table was 55° away. Now the floor's normal is the vertical.</li>
+      <li><strong>More planes only when needed:</strong> the tilted table came 11th of 12 RANSAC planes (floor layers and walls first). 20 planes for every scene broke stress_test3 (a plane through box tops won), so only when the table chosen has no object on it we look for 24 planes and choose again.</li>
+      <li><strong>Same surface = same height and parallel:</strong> a level plane through the tilted table's middle line "covered" the real table; now the two must be within 10°, and a bigger plane takes the place of the smaller copies it covers.</li>
+    </ol>
+    <p>Table detection, 22 scenes × 3 runs: <strong>65/66</strong> (all 54 runs of our scenes still right). End to end: 10° 0.987, 15°+10° 0.974, 25° <strong>0.000 → 0.955</strong>. At 20°+30° registration fails (the cameras agree with each other but are ~40° off; the same scene flat: 0.980) — cause not found yet.</p>
 
     <!-- ================================================================ 4 -->
     <h2 id="part2"><span class="step">4</span>Separate the objects</h2>
@@ -556,6 +566,18 @@
       <li><strong>Quantization — the fit doesn't care, registration collapses:</strong> with the true poses the IoU stays at 0.977–0.999 (each camera's steps fall in different places, so the 8 clouds average them out). But registration fails already at 1/8 px (0.4–1.5 m), because it relies on the room, 2–5 m away, where the steps are 4–12 cm. Registering with only the points closer than 1.8 m: <strong>7.6 mm</strong> instead of 483 mm.</li>
       <li><strong>Fixes</strong> (not done): pose + scale per camera (Umeyama) or joint optimization for the scale error; weighting the registration's points by distance for the quantization.</li>
     </ul>
+
+    <h2 id="presentation">Presentation day: running unseen scenes</h2>
+    <p><code>./run_presentation.py &lt;scenes&gt; --boxes cena_1=3 ...</code> runs every scene (2 at a time, 8 min limit each) and saves result.json, trace, plots and log in <code>gw/results_presentation/</code>; <code>./show_result.py --scene &lt;scene&gt;</code> shows a saved result in ~15 s without running again. Dry run on 5 unseen scenes (ground truth deleted, scored afterwards):</p>
+    <div class="table-wrap"><table>
+      <tr><th>Scene</th><th>like</th><th class="num">time</th><th class="num">3D IoU</th></tr>
+      <tr><td>cena_1</td><td>level_2</td><td class="num">145 s</td><td class="num">0.990</td></tr>
+      <tr><td>cena_2</td><td>level_3_heights</td><td class="num">174 s</td><td class="num">0.955</td></tr>
+      <tr><td>cena_3</td><td>level_4 + exposure changes</td><td class="num">151 s</td><td class="num">0.932</td></tr>
+      <tr><td>cena_4</td><td>level_3_stacked</td><td class="num">163 s</td><td class="num">0.961</td></tr>
+      <tr><td>cena_5</td><td>stress_test3 (8 boxes)</td><td class="num">167 s</td><td class="num">0.973</td></tr>
+      <tr><td><strong>all 5</strong></td><td>2 at a time</td><td class="num"><strong>7 min 43 s</strong></td><td class="num"><strong>0.962</strong></td></tr>
+    </table></div>
 
     <!-- ================================================================ run -->
     <h2 id="commands">Run it</h2>

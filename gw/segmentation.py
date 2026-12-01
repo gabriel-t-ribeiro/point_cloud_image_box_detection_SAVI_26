@@ -58,6 +58,7 @@ FLOOR_REMOVE_DISTANCE = 0.10  # remove the floor with this +- band (m) before lo
 NESTED_CHECK = True           # the table is the lowest table-shaped plane of its stack, and the biggest of its level
 STACK_MIN_HEIGHT = 0.02       # ... "lying on" = between this and MAX_HEIGHT above the lower plane (m) ...
 STACK_MARGIN = 0.02           # ... and inside its rectangle seen from above, with this tolerance (m)
+SAME_LEVEL_MAX_ANGLE_DEG = 10  # two planes are "the same surface" only if their normals are this close
 BELOW_CHECK = False           # a table top has (almost) nothing under it; box tops have their walls and the table under them.
                               # Off: it does not hold. The cameras see under the table rim (and flying pixels fill the gap to
                               # the floor), so real tables had points under 41% of their cells vs 38-50% for box tops.
@@ -68,6 +69,10 @@ TABLE_CLUSTER_EPS = 0.03      # DBSCAN on the table inliers
 PLANE_REFIT_ITERS = 5         # iterative SVD refits to remove initial RANSAC plane tilt
 MIN_HEIGHT = 0.008            # points closer than this to the table top are the table itself
 MAX_HEIGHT = 0.6              # ignore anything higher above the table
+RETRY_MAX_PLANES = 24         # no object on the table chosen: look for this many planes and choose again (0 = off).
+                              # A tilted table (simulator table.tilt_deg) is found late: the walls and the floor's
+                              # layers use the first slots. More slots for every scene is worse: on stress_test3 a
+                              # plane through box tops and furniture at the same height then wins.
 EDGE_MARGIN = 0.01            # shrink the table limits a bit (table edge is noisy)
 
 OBJECT_CLUSTER_EPS = 0.015    # DBSCAN eps for the objects (max gap inside one object)
@@ -99,7 +104,7 @@ class Segmentation:
 # ---------------------------------------------------------------------------
 # 1. Table plane
 # ---------------------------------------------------------------------------
-def find_table_planes(cloud, up_guess=np.array([0.0, -1.0, 0.0])):
+def find_table_planes(cloud, up_guess=np.array([0.0, -1.0, 0.0]), max_planes=None):
     """Candidate table planes [(t, normal, d)], n.p + d = 0 with n pointing up, closest to camera 0 first.
 
     t is where the optical axis of camera 0 hits the plane. choose_table() decides which one is the table.
@@ -108,7 +113,7 @@ def find_table_planes(cloud, up_guess=np.array([0.0, -1.0, 0.0])):
     candidates = []   # (inliers, distance along camera 0's optical axis, normal, d)
 
     floor_removed = False
-    for _ in range(MAX_PLANES):
+    for _ in range(max_planes or MAX_PLANES):
         if len(remaining.points) < 100:
             break
         (a, b, c, d), inliers = remaining.segment_plane(PLANE_DISTANCE, 3, 1000)
@@ -126,6 +131,10 @@ def find_table_planes(cloud, up_guess=np.array([0.0, -1.0, 0.0])):
             distance = np.abs(np.asarray(remaining.points) @ normal + d)
             remaining = remaining.select_by_index(np.where(distance < FLOOR_REMOVE_DISTANCE)[0], invert=True)
             floor_removed = True
+            # The floor's normal is the room's true vertical; up_guess is only "up" in camera 0's image, which is
+            # already ~30 deg off (the camera looks down at the table). Measure the next planes against the floor,
+            # so a table tilted in the room (simulator table.tilt_deg) still counts as horizontal up to MAX_TILT_DEG.
+            up_guess = normal
             continue
         if horizontal:
             # Optical axis of camera 0: points t * (0, 0, 1). Hits the plane at t = -d / n_z
@@ -191,9 +200,12 @@ def lies_on(upper, lower):
 def same_level(p, q):
     """True if plane p is at the level of plane q (two RANSAC planes through the same surface, e.g. a tilted
     one catching a strip of the table): p's centre, in q's frame, is inside q's rectangle and less than
-    STACK_MIN_HEIGHT from q's plane."""
+    STACK_MIN_HEIGHT from q's plane, and the two are nearly parallel (SAME_LEVEL_MAX_ANGLE_DEG). Without the
+    last test, on a tilted table (simulator table.tilt_deg) a level plane through the table's middle line and
+    furniture at that height "covered" the real table."""
     c = np.linalg.inv(q["T"]) @ p["T"][:, 3]
-    return bool(np.all(np.abs(c[:2]) <= q["size"] / 2) and abs(c[2]) < STACK_MIN_HEIGHT)
+    parallel = abs(p["T"][:3, 2] @ q["T"][:3, 2]) > np.cos(np.radians(SAME_LEVEL_MAX_ANGLE_DEG))
+    return bool(parallel and np.all(np.abs(c[:2]) <= q["size"] / 2) and abs(c[2]) < STACK_MIN_HEIGHT)
 
 
 def fraction_below(points, plane):
@@ -226,6 +238,13 @@ def choose_table(points, candidates, verbose=True, decisions=None):
         planes.append({"t": t, "T": T, "size": size, "coverage": coverage, "area": area,
                        "shaped": coverage >= MIN_TABLE_FILL and area >= MIN_TABLE_AREA})
     shaped = [p for p in planes if p["shaped"]]
+    # A bigger plane through the same surface takes the place of the smaller ones it covers (same_level): on a
+    # tilted table the RANSAC planes of the table cross camera 0's axis at very different distances, and the
+    # bigger one could come after another surface (furniture at the table's height) and never be tried.
+    for q in planes:
+        covered = [p["t"] for p in shaped if p is not q and q["shaped"] and same_level(p, q) and q["area"] > p["area"]]
+        q["order"] = min([q["t"]] + covered)
+    planes.sort(key=lambda p: p["order"])
 
     for p in planes:                              # closest to camera 0 first
         where = f"plane at {p['t']:.2f} m from camera 0 ({p['size'][0]:.2f} x {p['size'][1]:.2f} m)"
@@ -322,21 +341,32 @@ def table_frame(points, normal, d):
 # ---------------------------------------------------------------------------
 # 3 + 4. Objects
 # ---------------------------------------------------------------------------
+def objects_above(aggregated, points, T_camera0_table, table_size):
+    """(points above the table, table points, Euclidean clusters above it), all as indices into points."""
+    p = to_frame(points, T_camera0_table)
+    half = table_size / 2 - EDGE_MARGIN
+    inside = (np.abs(p[:, 0]) < half[0]) & (np.abs(p[:, 1]) < half[1])
+    candidate_indices = np.where((p[:, 2] > MIN_HEIGHT) & (p[:, 2] < MAX_HEIGHT) & inside)[0]
+    table_indices = np.where((np.abs(p[:, 2]) < PLANE_DISTANCE) & inside)[0]
+    return candidate_indices, table_indices, euclidean_clusters(aggregated, candidate_indices)
+
+
 def segment_objects(aggregated, verbose=True):
     points = np.asarray(aggregated.points)
     T_camera0_table, table_size = choose_table(points, find_table_planes(aggregated), verbose=verbose)
 
-    # Crop: above the table and within its limits
-    p = to_frame(points, T_camera0_table)
-    half = table_size / 2 - EDGE_MARGIN
-    above = ((p[:, 2] > MIN_HEIGHT) & (p[:, 2] < MAX_HEIGHT) &
-             (np.abs(p[:, 0]) < half[0]) & (np.abs(p[:, 1]) < half[1]))
-    candidate_indices = np.where(above)[0]
-    table_indices = np.where((np.abs(p[:, 2]) < PLANE_DISTANCE) &
-                             (np.abs(p[:, 0]) < half[0]) & (np.abs(p[:, 1]) < half[1]))[0]
-
-    # Euclidean clustering
-    clusters = euclidean_clusters(aggregated, candidate_indices)
+    # Crop (above the table and within its limits) and Euclidean clustering
+    candidate_indices, table_indices, clusters = objects_above(aggregated, points, T_camera0_table, table_size)
+    if not clusters and RETRY_MAX_PLANES > MAX_PLANES:
+        # Nothing on the table chosen: probably not the table (or an empty scene). Look for more planes; keep the
+        # new table only if it has objects on it, so an empty table stays an empty table.
+        if verbose:
+            print(f"  no objects on that table: looking for up to {RETRY_MAX_PLANES} planes and choosing again")
+        T2, size2 = choose_table(points, find_table_planes(aggregated, max_planes=RETRY_MAX_PLANES), verbose=verbose)
+        found = objects_above(aggregated, points, T2, size2)
+        if found[2]:
+            T_camera0_table, table_size = T2, size2
+            candidate_indices, table_indices, clusters = found
 
     # Colour: split clusters that contain more than one colour
     object_indices, no_colour, n_split = [], [], 0

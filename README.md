@@ -11,6 +11,8 @@ SAVI_26-27/          professor's course repository (git submodule, our fork): on
 docs/                GitHub Pages companion site (interactive extras, not a replacement for this README)
 gw/                  our code
     main.py                  entry point: ./main.py --scene <folder> --num_boxes N
+    run_presentation.py      presentation day: run main.py on every scene of a folder, save the results
+    show_result.py           show a saved result (boxes over the cloud, optional GIF) without running again
     registration.py          Part 1 – align the cameras (FPFH + RANSAC + ICP)
     registration_study.py    Part 1 analysis: background removal, chaining, overlay figure (answers below)
     segmentation_recall_plot.py  Part 2 figure: where the segmentation loses points (recall)
@@ -252,6 +254,25 @@ the fitting code did not change.
 
 Regenerate with `./segmentation_plots.py --scene <scene> --poses true --seed 0 --output_dir ../docs/assets/segmentation`
 (from `gw/`). Interactive version: section 3 of the GitHub Pages site ([`docs/index.html`](docs/index.html#table)).
+
+#### Tilted table (the professor's simulator, 1 Dec: `table.tilt_deg`)
+
+The professor added an optional tilt of the table top to the simulator (the cameras stay level in the room). Our table detection failed on it: a table tilted 25° gave 0 objects. Three causes, three small fixes in `segmentation.py`:
+
+1. **"Horizontal" was measured against camera 000's image.** A plane was a table candidate only if its normal was within `MAX_TILT_DEG = 45°` of "up" in camera 000's image, $[0, -1, 0]$ — but that camera looks down at the table, so its image "up" is already ~30° off the room's vertical, and a table tilted 25° was 55° away: never a candidate. **Fix:** the first huge horizontal plane is the floor (already detected and removed); its normal is the room's true vertical, and the next planes are measured against it.
+2. **The tilted table is found late.** RANSAC takes the biggest planes first — the floor, its noisy layers, the walls — and the tilted table came 11th of the `MAX_PLANES = 12`. Simply allowing 20 planes broke `stress_test` and `stress_test3` (a plane through box tops and furniture at the same height then won). **Fix:** only when the table chosen has *no object on it*, look for up to `RETRY_MAX_PLANES = 24` planes and choose again (keeping the new table only if it has objects, so an empty table stays empty).
+3. **"Same surface" was wrong for a tilted table.** Two planes at the same height count as one surface and the smaller is skipped; on a tilted table a *level* plane through its middle line (plus furniture at that height) "covered" the real table, and the bigger RANSAC copies of the table crossed camera 000's axis farther away than that level plane, so they were never tried. **Fix:** the two planes must also be nearly parallel (`SAME_LEVEL_MAX_ANGLE_DEG = 10`), and a bigger plane takes the place, in the order, of the smaller ones it covers.
+
+Table detection on the true poses, 22 scenes × 3 runs (right = table normal within 3° of the true one and 1.2 × 0.8 m): **65/66**, all 54 runs of our 18 scenes still right, the tilted ones 11/12 (the miss is the steepest, 20° + 30°). End to end (our registration, `--num_boxes` known):
+
+| Tilted scene | tilt (about x, y) | before | after |
+|---|---|---:|---:|
+| `level_2` layout | 10°, 0° | 0.990 | 0.987 |
+| `level_4` layout | 15°, 10° | 0.974 | 0.974 |
+| `level_3_heights` layout | 0°, 25° | **0.000** (no table) | **0.955** |
+| `level_2` layout | 20°, 30° | — | 0.125 / 0.000 (2 runs: registration fails) |
+
+The 20° + 30° (36°) table is a **registration** failure, not a table one: twice the cameras agree with each other (ICP fitness and error as usual, ~6 mm) but are ~40° and 1.4 m off the truth; the same scene with the table flat (same cameras, same seed) registers at 3.3 mm, IoU 0.980. Cause not found yet; up to 25° it works.
 
 #### Separating objects on the table (Levels 1–4)
 
@@ -640,6 +661,39 @@ The main problems we hit, in pipeline order, and what solved them (details in th
 7. **Unknown number of boxes.** Deciding when a cluster holds another box needed its own evidence (unexplained faces) and an acceptance test; three bugs followed — the side-by-side split never proposed (`level_3_widths`), flying pixels pulling a floating box down, stacked boxes floating a few mm above their support. `level_3_aligned` stays unsolvable without `--num_boxes`: two flush boxes of the same size and colour look exactly like one.
 8. **Misleading diagnostics.** The first cost plot compared costs over different numbers of points (search on 12 000, final fit on 60 000, polish on all), and the parameter plot showed only the final fit (flat lines); both were redone (cost per point, accepted fits only).
 9. **Time.** Registration takes ~1.5 min per scene, which matters for the 20-minute presentation-day window; ICP uses a 1 cm voxel cloud and the box search a 12 000-point sample.
+
+## Presentation day (2 December): running the professor's scenes
+
+The professor publishes 5 new scenes (no `ground_truth.json`, no `config.json`, ~200 MB) in his repository at the start of the session; we have 30 minutes, then commit and push the **results** (never the scenes), and present from that commit (`git stash -u`, `git fetch`, `git checkout <commit>`).
+
+**Setup (done the day before):** a separate copy of the professor's repository *next to* ours, `../SAVI_26-27_professor` (`git clone https://github.com/miguelriemoliveira/SAVI_26-27.git SAVI_26-27_professor`). The scenes must stay **outside** this repository: they must not be committed, and `git stash -u` would hide them during the presentation.
+
+```bash
+cd ../SAVI_26-27_professor && git pull && cd ../point_cloud_image_box_detection_SAVI/gw      # 1. get the scenes
+source ../.venv/bin/activate
+./run_presentation.py ../../SAVI_26-27_professor/Trabalho1/cenas_dia_apresentacao --boxes <scene>=<N> ...   # 2. number of boxes from his README
+./show_result.py --scene ../../SAVI_26-27_professor/Trabalho1/cenas_dia_apresentacao/<scene>                 # 3. look at each one (no re-run)
+cd .. && git add gw/results_presentation && git commit -m "Presentation results" && git push           # 4. by minute ~25
+```
+
+- `run_presentation.py` runs `main.py` on every scene, 2 at a time, saves `result.json`, the trace, the plots and the log of each in `gw/results_presentation/<scene>/`, stops a scene after 8 min so one bad scene cannot use the half hour, and writes `summary.md`. `--skip_done` runs again only what has no result yet.
+- `show_result.py` prints the boxes and opens the 3D view (our boxes over the cloud built with our poses) from the saved files in ~15 s; `--gif fit.gif` also saves the optimization.
+- Do not `git commit -a`: only `gw/results_presentation` (and code) goes in, never `SAVI_26-27`.
+
+**Dry run (1 Dec), 5 unseen scenes** made like the professor's (our configs with a new seed, one with exposure changes; ground truth and config deleted, scored afterwards with the ground truth regenerated from the same seed):
+
+| Scene | like | time | mean 3D IoU |
+|---|---|---:|---:|
+| `cena_1` | `level_2` | 145 s | 0.990 |
+| `cena_2` | `level_3_heights` | 174 s | 0.955 |
+| `cena_3` | `level_4` + exposure changes | 151 s | 0.932 |
+| `cena_4` | `level_3_stacked` | 163 s | 0.961 |
+| `cena_5` | `stress_test3` (8 boxes) | 167 s | 0.973 |
+| **all 5** (2 at a time) | | **7 min 43 s** | **0.962** |
+
+The professor's `git stash -u` / `git checkout <commit>` / `git checkout main` / `git stash pop` sequence was also tried on a copy of the repository: the results are there at the commit, unsaved files come back after `stash pop`. Everything shown at the presentation must be in that commit (code included).
+
+**Known weak spots** (if a scene tests them): cameras not in a ring (`random_camera`: registration fails), two boxes of the same colour flush or stacked with the same footprint (cannot be solved, see Level 3), similar colours (untested), a table tilted ~35° or more (registration fails, see "Tilted table" in Part 2).
 
 ## Getting the professor's updates
 
