@@ -18,6 +18,7 @@ import argparse
 import contextlib
 import io
 import json
+import textwrap
 import time
 
 import matplotlib.pyplot as plt
@@ -152,8 +153,9 @@ def overlay(args):
     handles = [plt.Line2D([], [], marker="o", ls="", color="tab:blue", label="true poses"),
                plt.Line2D([], [], marker="o", ls="", color="tab:orange", label="estimated poses")]
     fig.legend(handles=handles, loc="lower center", ncol=2, frameon=False)
-    fig.suptitle(f"{args.scene.rstrip('/').split('/')[-1]}: aggregated cloud with the estimated poses over the one "
-                 f"with the true poses (top view of the table area, and a side slice)")
+    title = (f"{args.scene.rstrip('/').split('/')[-1]}: aggregated cloud with the estimated poses over the one "
+             f"with the true poses (top view of the table area, and a side slice)")
+    fig.suptitle(textwrap.fill(title, 70 * len(panels)))
     fig.tight_layout(rect=(0, 0.03, 1, 0.97))
     if args.output:
         fig.savefig(args.output, dpi=110)

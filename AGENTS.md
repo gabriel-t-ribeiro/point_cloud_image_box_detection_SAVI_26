@@ -9,5 +9,6 @@ explain every part of the code and change it live. So:
 - After each change, tell us how to test it and what result to expect.
 - When there are several ways to do something, list them with pros/cons and let us choose.
 - Point out which parameters we should experiment with ourselves.
-- Our code goes in `gw`. Do not edit `SAVI_26-27/` (professor's material).
+- Our code goes in `gw`. `SAVI_26-27/` is our fork of the professor's repository: only changes to his
+  simulator (e.g. a new sensor effect, an extra) are committed there, never our pipeline code.
 - All results, error tables, plots, and answers to the assignment questions must go in `README.md` (GitHub Pages can be linked as an extra, not a replacement).

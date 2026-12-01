@@ -124,6 +124,7 @@
       <a href="#table">3 · Find the table</a>
       <a href="#part2">4 · Separate the objects</a>
       <a href="#bbox">5 · Fit the boxes</a>
+      <a href="#depth-scale">Extra: depth scale</a>
       <a href="#commands">Run it</a>
     </nav>
 
@@ -516,6 +517,31 @@
     <figure><img src="assets/noise_sensitivity.png" alt="Bounding Box vs. Optimization across Sensor Noise Levels" /><figcaption>Mean 3D IoU vs. sensor noise multiplier on Level 1 and Level 2. Reproduced with <code>cd gw &amp;&amp; ../.venv/bin/python benchmark_noise.py</code>.</figcaption></figure>
     <p><strong>Conclusion:</strong> At <code>0.0x</code> noise, <code>open3d_minimal</code> (0.996–0.997) matches <code>planes</code> and <code>optimization</code> (0.997–0.998). Starting from <code>0.5x</code> noise (and clearly at <code>1.0x</code> default noise), <code>open3d_minimal</code> degrades (0.996 → 0.944 → 0.888 → 0.701 on Level 1) because extreme noisy points inflate its convex hull even after statistical outlier removal, whereas median-plane fitting and <code>soft_l1</code> least squares stay at 0.965–0.994 IoU through <code>1.0x</code> and optimization gains a slight edge at <code>2.0x</code> (0.711 vs 0.693 on Level 1). At <code>3.0x</code>, upstream table-plane segmentation breaks down first.</p>
     </details>
+
+    <!-- ================================================================ extra: depth scale -->
+    <h2 id="depth-scale">Extra: a new simulator effect — per-camera depth scale error</h2>
+    <p>A real RGB-D camera measures depth with a small calibration error that differs from unit to unit (0.5–2 %). The simulator's noise is random per pixel, but every camera has the right scale on average. We added the effect to the simulator (our fork of <code>SAVI_26-27</code>): each image is a different camera with $z_{measured} = k_i\,z_{true}$, $k_i \sim \mathcal N(1, \texttt{depth\_scale\_std})$, before the usual noise. Scaling $z$ stretches the whole cloud along the camera's rays: 6 mm at 1.2 m for $k_i = 1.005$. The $k_i$ go to <code>ground_truth.json</code>; off by default (then the scenes are byte-identical to the original simulator). <code>./savi_box_simulator.py --batch &lt;config&gt; --depth_scale_std 0.01</code>.</p>
+    <div class="table-wrap"><table>
+      <tr><th>Scene</th><th class="num">depth scale std</th><th class="num">registration mean / worst</th><th class="num">3D IoU</th><th class="num">L / W error</th><th class="num">H error</th></tr>
+      <tr><td>level_1</td><td class="num">0</td><td class="num">2.7 / 6.9 mm</td><td class="num best">0.978</td><td class="num">0.9 / 3.5 mm</td><td class="num">0.1 mm</td></tr>
+      <tr><td>level_1</td><td class="num">0.5 %</td><td class="num">23.0 / 37.5 mm</td><td class="num bad">0.014 (table failed)</td><td class="num">—</td><td class="num">—</td></tr>
+      <tr><td>level_1</td><td class="num">1 %</td><td class="num">34.5 / 68.8 mm</td><td class="num">0.891</td><td class="num">5.6 / 16.2 mm</td><td class="num">0.1 mm</td></tr>
+      <tr><td>level_1</td><td class="num">2 %</td><td class="num">66.7 / 120.5 mm</td><td class="num">0.720</td><td class="num">24.8 / 50.6 mm</td><td class="num">1.1 mm</td></tr>
+      <tr><td>level_4</td><td class="num">0</td><td class="num">4.0 / 7.0 mm</td><td class="num best">0.936</td><td class="num">0.9 / 5.4 mm</td><td class="num">2.8 mm</td></tr>
+      <tr><td>level_4</td><td class="num">0.5 %</td><td class="num">20.1 / 28.3 mm</td><td class="num">0.855</td><td class="num">11.7 / 6.5 mm</td><td class="num">0.2 mm</td></tr>
+      <tr><td>level_4</td><td class="num">1 %</td><td class="num">32.9 / 55.3 mm</td><td class="num">0.734</td><td class="num">20.7 / 26.5 mm</td><td class="num">0.2 mm</td></tr>
+      <tr><td>level_4</td><td class="num">2 %</td><td class="num">64.1 / 107.2 mm</td><td class="num bad">0.447</td><td class="num">38.1 / 64.6 mm</td><td class="num">0.4 mm</td></tr>
+    </table></div>
+    <div class="figs">
+      <figure><img src="assets/depth_scale/level_1_depth_scale_0.005.png" alt="level_1 with 0.5 % depth scale error" loading="lazy" /><figcaption>0.5 %: ours (orange) vs the true poses (blue).</figcaption></figure>
+      <figure><img src="assets/depth_scale/level_1_depth_scale_0.02.png" alt="level_1 with 2 % depth scale error" loading="lazy" /><figcaption>2 %: even the true poses give the table in layers; ours shows the box several times.</figcaption></figure>
+    </div>
+    <ul>
+      <li><strong>A small systematic error costs more than a lot of random noise:</strong> 0.5 % multiplies the registration error by ~8. Random noise averages out; two clouds with different scales cannot be made to coincide by any rigid transformation, so ICP settles on a compromise for each camera.</li>
+      <li><strong>Segmentation breaks first:</strong> at 0.5 % on level_1 the table appeared in layers, the lowest one was chosen as the table and the other layer became a 1.2 m flat "box" (IoU 0.014). One run each, RANSAC unseeded: which layer wins is partly luck.</li>
+      <li><strong>Heights stay right</strong> (the table and the box top come from the same cameras), <strong>lengths and widths grow</strong> by 5–65 mm (each wall is seen by cameras with different $k_i$).</li>
+      <li><strong>What would fix it</strong> (not done): a similarity transform per camera (rotation, translation and scale, e.g. Umeyama) instead of a rigid one, or the joint optimization of poses, scales and boxes.</li>
+    </ul>
 
     <!-- ================================================================ run -->
     <h2 id="commands">Run it</h2>

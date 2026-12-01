@@ -7,7 +7,7 @@ The assignment is in [`SAVI_26-27/Trabalho1/readme.md`](SAVI_26-27/Trabalho1/rea
 
 ```
 AGENTS.md            rules for AI assistants working on this repo
-SAVI_26-27/          professor's course repository (git submodule) – do not edit
+SAVI_26-27/          professor's course repository (git submodule, our fork): only the simulator's --depth_scale_std is ours
 docs/                GitHub Pages companion site (interactive extras, not a replacement for this README)
 gw/                  our code
     main.py                  entry point: ./main.py --scene <folder> --num_boxes N
@@ -546,6 +546,42 @@ We generated Level 1 (1 box) and Level 2 (3 separated boxes) scenes with `savi_b
 
 Reproduce from `gw/` with `../.venv/bin/python benchmark_noise.py`.
 
+## Extra — New simulator effect: per-camera depth scale error
+
+**The effect.** A real RGB-D camera measures depth with a small calibration error that differs from unit to unit (typically 0.5–2 %: the baseline and focal length of a stereo pair, or the projector of a structured-light camera, are never exactly the nominal ones). The professor's simulator has random noise per pixel (`depth_std`) but every camera measures the right scale on average. We added this effect to the simulator (our fork `SAVI_26-27`, `savi_box_simulator.py`): each image $i$ is a different camera with
+
+$$z_{measured} = k_i\, z_{true}, \qquad k_i \sim \mathcal{N}(1,\ \texttt{depth\_scale\_std}),$$
+
+applied before the existing depth noise. Since a pixel's point is $z\,K^{-1}[u, v, 1]^T$, scaling $z$ stretches that camera's whole cloud along its rays: a point 1.2 m away moves $(k_i - 1)\cdot 1.2$ m, e.g. 6 mm for $k_i = 1.005$. Each $k_i$ is written to `ground_truth.json` (`"depth_scale"`), like the photometry. It is off by default (`depth_scale_std = 0` in `base.json`): with it off, the generated scenes are byte-identical to the professor's version.
+
+```bash
+cd SAVI_26-27/Trabalho1/simulator
+../../../.venv/bin/python savi_box_simulator.py --batch ../../../gw/scenes/level_1/config.json --depth_scale_std 0.01 --output <folder>
+```
+
+**Results** (same scenes as `level_1` / `level_4`, same seed, so the same $k_i$ in both; one end-to-end run each, `--num_boxes` given, 157–191 s per run):
+
+| Scene | depth scale std | $k_i$ range | registration mean / worst (mm) | 3D IoU | length / width error (mm) | height error (mm) |
+|---|---:|---|---:|---:|---:|---:|
+| `level_1` | 0 | 1 | 2.7 / 6.9 | **0.978** | 0.9 / 3.5 | 0.1 |
+| `level_1` | 0.5 % | 0.994–1.007 | 23.0 / 37.5 | 0.014 (table failed) | — | — |
+| `level_1` | 1 % | 0.988–1.014 | 34.5 / 68.8 | 0.891 | 5.6 / 16.2 | 0.1 |
+| `level_1` | 2 % | 0.975–1.028 | 66.7 / 120.5 | 0.720 | 24.8 / 50.6 | 1.1 |
+| `level_4` | 0 | 1 | 4.0 / 7.0 | **0.936** | 0.9 / 5.4 | 2.8 |
+| `level_4` | 0.5 % | 0.994–1.007 | 20.1 / 28.3 | 0.855 | 11.7 / 6.5 | 0.2 |
+| `level_4` | 1 % | 0.988–1.014 | 32.9 / 55.3 | 0.734 | 20.7 / 26.5 | 0.2 |
+| `level_4` | 2 % | 0.975–1.028 | 64.1 / 107.2 | 0.447 | 38.1 / 64.6 | 0.4 |
+
+![level_1 with 0.5 % depth scale error](docs/assets/depth_scale/level_1_depth_scale_0.005.png)
+![level_1 with 2 % depth scale error](docs/assets/depth_scale/level_1_depth_scale_0.02.png)
+
+*Our aggregated cloud (orange) over the one built with the true poses (blue). At 2 % even the true poses do not give one consistent cloud (blue side view: the table in layers a few cm apart), and ours shows the box several times. Made with `./registration_study.py overlay`.*
+
+- **A small scale error costs far more than random noise.** 0.5 % of depth scale already multiplies the registration error by ~8 (2.7 → 23 mm) — compare with the noise study above, where doubling *all* the random noise still left Level 2 at `0.958` (Level 1 `0.711`). Random noise averages out over thousands of points; a scale error is **systematic**: no rigid transformation can make two clouds with different scales coincide, so ICP settles on a compromise pose for each camera, and the chain and the refinement passes spread the mismatch over all cameras.
+- **What breaks first is segmentation, not the fit.** With 0.5 % on `level_1` the table appears as several layers; the table detection chose the lowest one (1.69 m from camera 000, the right one was at 1.51 m) and the other layer (255 k points) became an "object": one flat 1.2 m box, IoU 0.014. With 1 % the table was found and the box was fitted (0.891). These are single runs and RANSAC is not seeded: which layer wins is partly luck.
+- **Heights stay right, lengths and widths do not.** The height is measured from the table, and the table and the box top come from the same cameras (both scaled the same way), so it stays within ~1 mm; the walls are seen by different cameras with different $k_i$, so each wall appears several times and the box grows by 5–65 mm.
+- **What would fix it** (not done): estimate one $k_i$ per camera together with its pose — a similarity transform instead of a rigid one (the Umeyama method gives rotation, translation *and* scale in closed form), or the "joint optimization" extra (refine camera poses, their scales and the boxes together). The table plane and the box faces seen by several cameras are exactly the constraints that would pin the $k_i$ down.
+
 ## Difficulties encountered
 
 The main problems we hit, in pipeline order, and what solved them (details in the sections above):
@@ -562,16 +598,29 @@ The main problems we hit, in pipeline order, and what solved them (details in th
 
 ## Getting the professor's updates
 
-1. On GitHub, open our fork `gabriel-t-ribeiro/SAVI_26-27` and click **Sync fork**.
-2. In this repo:
+`SAVI_26-27/` is a git submodule pointing to our fork `gabriel-t-ribeiro/SAVI_26-27` (remote `origin`), whose `upstream` is the professor's repository. The fork has one commit of ours on top of his: the per-camera depth scale error in the simulator (extra, see above). Our pipeline code never goes there (it lives in `gw/`).
+
+1. Bring the professor's commits into the fork (his changes are merged with ours; if he edits the same lines of `savi_box_simulator.py`, git stops and the conflict is resolved by hand):
 
 ```bash
-git submodule update --remote SAVI_26-27
-git commit -am "Update professor's material"
+cd SAVI_26-27
+git fetch upstream
+git merge upstream/main
+git push origin main
+cd ..
+```
+
+   (or, on GitHub, **Sync fork** on `gabriel-t-ribeiro/SAVI_26-27`, then `git -C SAVI_26-27 pull`.)
+
+2. Record the new submodule commit in this repo:
+
+```bash
+git add SAVI_26-27
+git commit -m "Update professor's material"
 git push
 ```
 
-Never commit changes inside `SAVI_26-27/`; copy a file into `gw` if you want to change it.
+Always push the fork (step 1) before this repo (step 2): this repo stores only the commit id of the submodule, and a clone can fetch it only if that commit is on GitHub.
 
 ## AI use declaration
 
