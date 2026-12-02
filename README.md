@@ -721,7 +721,16 @@ The main problems we hit, in pipeline order, and what solved them (details in th
 6. **Boxes growing for free, overlapping, or splitting wrongly.** The point → surface term alone let thin slabs cover the whole footprint (`level_4`, IoU `0.142`); solved with the face-support term, the overlap penalty and the interior-point penalty.
 7. **Unknown number of boxes.** Deciding when a cluster holds another box needed its own evidence (unexplained faces) and an acceptance test; three bugs followed — the side-by-side split never proposed (`level_3_widths`), flying pixels pulling a floating box down, stacked boxes floating a few mm above their support. `level_3_aligned` stays unsolvable without `--num_boxes`: two flush boxes of the same size and colour look exactly like one.
 8. **Misleading diagnostics.** The first cost plot compared costs over different numbers of points (search on 12 000, final fit on 60 000, polish on all), and the parameter plot showed only the final fit (flat lines); both were redone (cost per point, accepted fits only).
-9. **Time.** Registration takes ~1.5 min per scene, which matters for the 20-minute presentation-day window; ICP uses a 1 cm voxel cloud and the box search a 12 000-point sample.
+9. **Time.** Registration takes ~1.5 min per scene on the simulator scenes, which matters for the 20-minute presentation-day window; ICP uses a 1 cm voxel cloud and the box search a 12 000-point sample. Timing each stage of `register_scene` on a 7-camera scene (`caixa_3_no_ring`, 2.1 M points aggregated, 167 s in total, 154 s of it Part 1) showed that ICP, not RANSAC, is the cost:
+
+   | Stage | Time | Share of the timed registration |
+   |---|---:|---:|
+   | Chain ICP (every RANSAC candidate, coarse + fine) | 75.2 s | 50.4 % |
+   | Refinement passes (3 passes, every camera against all the others) | 56.0 s | 37.5 % |
+   | RANSAC (5 attempts per neighbour) | 15.7 s | 10.5 % |
+   | Preprocessing (features, FPFH, ICP clouds) | 2.2 s | 1.5 % |
+   | Merging the ICP target in the chain | 0.1 s | 0.1 % |
+   | **Total timed** | **149.2 s** | |
 
 ## Presentation day (2 December): running the professor's scenes
 
