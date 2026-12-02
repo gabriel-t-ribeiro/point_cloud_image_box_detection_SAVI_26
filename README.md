@@ -271,8 +271,14 @@ Table detection on the true poses, 22 scenes × 3 runs (right = table normal wit
 | `level_4` layout | 15°, 10° | 0.974 | 0.974 |
 | `level_3_heights` layout | 0°, 25° | **0.000** (no table) | **0.955** |
 | `level_2` layout | 20°, 30° | — | 0.125 / 0.000 (2 runs: registration fails) |
+| `level_4` layout | 25°, 0° | — | 0.413 (registration 161 mm) |
+| `level_2` layout | 30°, 0° | — | **0.987** |
+| `level_4` layout | 0°, 30° | — | 0.000 (registration fails) |
+| `level_3_heights` layout | 0°, 30° | — | 0.102 (registration fails) |
 
-The 20° + 30° (36°) table is a **registration** failure, not a table one: twice the cameras agree with each other (ICP fitness and error as usual, ~6 mm) but are ~40° and 1.4 m off the truth; the same scene with the table flat (same cameras, same seed) registers at 3.3 mm, IoU 0.980. Cause not found yet; up to 25° it works.
+**So the table detection works on a tilted table, but above ~20° the registration often fails** (4 of the 6 scenes tilted 25° or more), depending on the layout — `level_2` at 30° works, `level_4` at 25° does not. It is not the table detection: registration does not use the table at all. In every failure the same thing happens: the first link of the chain (camera 001 against 000) picks a wrong pose (low ICP fitness, ~0.2), cameras 002–006, chained from it, follow it (~90° off, but consistent with each other), while 007, matched directly with 000 (ring closure), is right (6 mm); the refinement passes cannot recover from a consistent wrong group. The same cameras with the table flat register at 3 mm. Possible fix (not done): the chain and the direct match of 007 disagree by ~90°, which flags a broken link — then re-register the cameras of that part of the ring against both neighbours.
+
+Why the tilt matters to the cameras (simulator ground truth): the cameras look down at the table at ~32°; tilting it by θ brings the downhill cameras to ~32° − θ above the table plane (at 35.5°, camera 003 is 3.5° *below* it). They still see the boxes' sides (15–16 k box points, vs 25–35 k), but the table top only edge-on or from under — less of the structure the pairwise match relies on near the table.
 
 #### Separating objects on the table (Levels 1–4)
 
@@ -693,7 +699,7 @@ cd .. && git add gw/results_presentation && git commit -m "Presentation results"
 
 The professor's `git stash -u` / `git checkout <commit>` / `git checkout main` / `git stash pop` sequence was also tried on a copy of the repository: the results are there at the commit, unsaved files come back after `stash pop`. Everything shown at the presentation must be in that commit (code included).
 
-**Known weak spots** (if a scene tests them): cameras not in a ring (`random_camera`: registration fails), two boxes of the same colour flush or stacked with the same footprint (cannot be solved, see Level 3), similar colours (untested), a table tilted ~35° or more (registration fails, see "Tilted table" in Part 2).
+**Known weak spots** (if a scene tests them): cameras not in a ring (`random_camera`: registration fails), two boxes of the same colour flush or stacked with the same footprint (cannot be solved, see Level 3), similar colours (untested), a table tilted more than ~20° (registration often fails, see "Tilted table" in Part 2).
 
 ## Getting the professor's updates
 

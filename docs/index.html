@@ -282,7 +282,7 @@
       <li><strong>More planes only when needed:</strong> the tilted table came 11th of 12 RANSAC planes (floor layers and walls first). 20 planes for every scene broke stress_test3 (a plane through box tops won), so only when the table chosen has no object on it we look for 24 planes and choose again.</li>
       <li><strong>Same surface = same height and parallel:</strong> a level plane through the tilted table's middle line "covered" the real table; now the two must be within 10°, and a bigger plane takes the place of the smaller copies it covers.</li>
     </ol>
-    <p>Table detection, 22 scenes × 3 runs: <strong>65/66</strong> (all 54 runs of our scenes still right). End to end: 10° 0.987, 15°+10° 0.974, 25° <strong>0.000 → 0.955</strong>. At 20°+30° registration fails (the cameras agree with each other but are ~40° off; the same scene flat: 0.980) — cause not found yet.</p>
+    <p>Table detection, 22 scenes × 3 runs: <strong>65/66</strong> (all 54 runs of our scenes still right). End to end: 10° 0.987, 15°+10° 0.974, 25° (y) <strong>0.000 → 0.955</strong>, 30° (x, level_2 layout) 0.987 — but 25° (x, level_4 layout) 0.413 and 30° (y) twice and 20°+30° fail in <strong>registration</strong>: camera 001's match with 000 is wrong, 002–006 follow it (consistent with each other, ~90° off), 007 (matched directly with 000) is right. Above ~20° it depends on the layout. Possible fix (not done): detect the ring's disagreement and re-register that part.</p>
 
     <!-- ================================================================ 4 -->
     <h2 id="part2"><span class="step">4</span>Separate the objects</h2>
