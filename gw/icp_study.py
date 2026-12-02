@@ -26,7 +26,7 @@ import open3d as o3d
 import evaluation
 import registration
 
-SCHEDULES = ["0.01", "0.04,0.01", "0.04,0.02,0.01", "0.02,0.01"]
+SCHEDULES = ["0.01", "0.04,0.01", "0.04,0.02,0.01", "0.08,0.04,0.02,0.01", "0.02,0.01"]
 
 
 def parse(schedule):
@@ -84,7 +84,7 @@ def pair(args):
         t_sl = slice_(p_t)
         wall = t_sl[(t_sl[:, 2] > 0.03) & (t_sl[:, 2] < 0.12)]
         x_wall = np.median(wall[:, 0]) if len(wall) else box[0, 3]
-        fig, axes = plt.subplots(2, len(rows), figsize=(4.2 * len(rows), 7.4), gridspec_kw={"height_ratios": [1, 1.6]})
+        fig, axes = plt.subplots(2, len(rows), figsize=(3.8 * len(rows), 7.4), gridspec_kw={"height_ratios": [1, 1.6]})
         for col, (name, T, _) in enumerate(rows):
             Ts = Tw @ T
             s_sl = slice_(np.asarray(src.points) @ Ts[:3, :3].T + Ts[:3, 3])

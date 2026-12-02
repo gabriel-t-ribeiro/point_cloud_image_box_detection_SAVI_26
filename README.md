@@ -24,6 +24,7 @@ gw/                  our code
     depth_quant_plot.py      Extra figure: depth quantization of a stereo camera
     sensor_effects_compare.py Extra: depth scale error vs quantization (registration, end to end, true poses)
     icp_study.py             Part 1: 1 vs 2 vs 3 ICP passes and their tolerances (one pair with pictures, whole scenes)
+    icp_passes_plot.py       Part 1 figure: error per scene and time vs number of ICP passes
     photometry.py            Extra  – gain/bias exposure correction across cameras
     segmentation.py          Part 2 – table plane, table frame, objects & chromaticity split
     contact_plot.py          side view of a stack fitted without / with the contact residual (Pages figure)
@@ -192,12 +193,13 @@ In Parte 08 (exercise 3) running ICP twice — a coarse pass, then a fine one st
 | ICP schedule | error vs true pose | fitness at 1 cm | ICP time |
 |---|---:|---:|---:|
 | RANSAC start (no ICP) | 51.4 mm / 3.07° | 0.156 | — |
-| 1 ICP: 1 cm | 15.4 mm / 0.88° | 0.240 | 1.8 s |
-| 2 ICPs: 4 cm → 1 cm (ours) | 4.6 mm / 0.34° | 0.245 | 1.7 s |
-| 3 ICPs: 4 cm → 2 cm → 1 cm | **2.1 mm / 0.19°** | 0.247 | 2.7 s |
-| 2 ICPs: 2 cm → 1 cm | 3.3 mm / 0.26° | 0.247 | 1.8 s |
+| 1 ICP: 1 cm | 15.4 mm / 0.88° | 0.240 | 2.4 s |
+| 2 ICPs: 4 cm → 1 cm (ours) | 4.6 mm / 0.34° | 0.245 | 2.3 s |
+| 3 ICPs: 4 cm → 2 cm → 1 cm | **2.1 mm / 0.19°** | 0.247 | 3.6 s |
+| 4 ICPs: 8 cm → 4 cm → 2 cm → 1 cm | 5.2 mm / 0.32° | 0.246 | 3.3 s |
+| 2 ICPs: 2 cm → 1 cm | 3.3 mm / 0.26° | 0.247 | 2.5 s |
 
-![1 vs 2 vs 3 ICPs on one pair](docs/assets/registration/icp_passes_pair.png)
+![1 vs 2 vs 3 vs 4 ICPs on one pair](docs/assets/registration/icp_passes_pair.png)
 
 *Camera 001 (orange) aligned onto camera 000 (blue) from the same RANSAC start, a 2 cm side slice through the box (top) and a zoom across its wall (bottom): from RANSAC the two copies of the wall are 13 mm apart; one fine pass leaves them a few mm apart, and more, gentler passes bring them together.*
 
@@ -229,7 +231,21 @@ In Parte 08 (exercise 3) running ICP twice — a coarse pass, then a fine one st
 | `level_4` | 80 s, 4.2 / 6.6 mm | 103 s, 3.7 / 6.3 mm | 126 s, 2.9 / 5.6 mm |
 | `stress_test3` | 67 s, 3.1 / 6.0 mm | 90 s, 1.8 / 3.1 mm | 111 s, 1.6 / 2.7 mm |
 
-A fourth pass (8 cm first) improved these two scenes a little more, for another ~23 s; it was not tried on the other 9.
+A fourth pass (8 cm first) improved these two scenes a little more, for another ~23 s, but on the single pair above it was worse than three (5.2 vs 2.1 mm: an 8 cm tolerance also accepts more wrong pairs), and it was not tried on the other 9 scenes.
+
+![ICP passes: error per scene and time](docs/assets/registration/icp_passes_summary.png)
+
+*Left: mean camera error of the whole registration per scene and schedule (log scale; 4 passes only measured on 2 scenes). Right: time and error vs the number of passes, one registration at a time. Reproduce from `gw/`: `./icp_passes_plot.py --output ...` (the measured numbers are in the script; `./icp_study.py scene ...` measures them again, ~45 min).*
+
+**The whole program** (`main.py`, `stress_test3`, 8 boxes, one scene at a time — the professor's limit for the presentation is the half hour for all 5 scenes; ours is ~5 min per test):
+
+| ICP schedule | time | 3D IoU |
+|---|---:|---:|
+| 2 ICPs: 4 → 1 cm (ours) | 102 s | 0.974 |
+| 3 ICPs: 4 → 2 → 1 cm | 116 s | 0.981 |
+| 4 ICPs: 8 → 4 → 2 → 1 cm | 134 s | 0.373 |
+
+All well under 5 min. The 0.373 is **not** the ICP: that run registered best of the three (1.3 mm mean), but the table detection picked the plane through the box tops (0.94 × 0.50 m, 64 % covered) instead of the table — the same weak spot as in "Tilted table" (it happens in ~1 of 8 runs on `stress_test3`; real tables are 94–98 % covered, that plane 61–64 %, against the `MIN_TABLE_FILL = 60 %` threshold).
 
 **On the tilted table it does not help** (`./icp_study.py pair --scene <30° tilted scene>`): there the RANSAC start itself is wrong — 737 mm / 33° off — and every schedule ends 0.5–0.7 m off: the ICP slides camera 001's table along camera 000's (one plane fixes only 3 of the 6 degrees of freedom, as in the background question above). Out of 20 RANSAC runs between these two cameras, **0** gave a start within 6 cm / 5° of the truth (on the 30° scene that works: 2 of 20, most others within 7–15 cm, which the coarse pass can pull in).
 

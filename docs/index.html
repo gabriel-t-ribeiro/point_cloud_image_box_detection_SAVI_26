@@ -174,7 +174,7 @@
 
     <h3 id="icp-passes">How many ICP passes? 1 vs 2 vs 3</h3>
     <p>In Parte 08 a coarse ICP before the fine one "improved results a lot"; our registration kept it (4 cm → 1 cm). <code>./icp_study.py</code> measures it: one pair from the same RANSAC start (pictures), and the whole registration of 11 scenes per schedule.</p>
-    <figure><img src="assets/registration/icp_passes_pair.png" alt="1 vs 2 vs 3 ICPs on one pair" loading="lazy" /><figcaption>level_1, camera 001 (orange) onto 000 (blue) from the same RANSAC start (51 mm off): 1 ICP 15.4 mm, 2 ICPs (4 → 1 cm) 4.6 mm, 3 ICPs (4 → 2 → 1 cm) 2.1 mm, 2 ICPs (2 → 1 cm) 3.3 mm. Bottom: zoom across the box wall.</figcaption></figure>
+    <figure><img src="assets/registration/icp_passes_pair.png" alt="1 vs 2 vs 3 ICPs on one pair" loading="lazy" /><figcaption>level_1, camera 001 (orange) onto 000 (blue) from the same RANSAC start (51 mm off): 1 ICP 15.4 mm, 2 ICPs (4 → 1 cm) 4.6 mm, 3 ICPs (4 → 2 → 1 cm) 2.1 mm, 4 ICPs (8 → 4 → 2 → 1 cm) 5.2 mm, 2 ICPs (2 → 1 cm) 3.3 mm. Bottom: zoom across the box wall.</figcaption></figure>
     <div class="table-wrap"><table>
       <tr><th>Whole registration, 11 scenes (one run each)</th><th class="num">mean error</th><th>failures</th><th class="num">time</th></tr>
       <tr><td>1 ICP: 1 cm (3 scenes)</td><td class="num bad">—</td><td class="bad">level_4: 41 mm</td><td class="num">—</td></tr>
@@ -182,6 +182,8 @@
       <tr><td><strong>3 ICPs: 4 → 2 → 1 cm</strong></td><td class="num best">2.3 mm</td><td class="best">none</td><td class="num">+23 s per scene (~30 %)</td></tr>
       <tr><td>2 ICPs: 2 → 1 cm</td><td class="num">best in several scenes</td><td class="bad">2 (17 and 54 mm)</td><td class="num">less</td></tr>
     </table></div>
+    <figure><img src="assets/registration/icp_passes_summary.png" alt="ICP passes: error per scene and time" loading="lazy" /><figcaption>Left: mean camera error per scene and schedule (log scale; 4 passes, 8 → 4 → 2 → 1 cm, only measured on level_4 and stress_test3). Right: one registration at a time — each pass costs ~23 s per scene and gains a little accuracy.</figcaption></figure>
+    <p class="note">The whole program on stress_test3 (8 boxes): 102 s with 2 passes (IoU 0.974), 116 s with 3 (0.981), 134 s with 4 — all far below 5 min. The 4-pass run registered best (1.3 mm) but scored 0.373 because the table detection picked the plane through the box tops (64 % covered vs 94–98 % for real tables; it happens in ~1 of 8 runs on this scene), not because of the ICP.</p>
     <p class="note">A narrower first pass is more precise but cannot always reach RANSAC's start; three passes keep the 4 cm reach and add a gentler step: better in 10 of 11 scenes, never failed. Timed one at a time: 2 passes 67–80 s, 3 passes 90–103 s, 4 passes (8 → 4 → 2 → 1 cm) 111–126 s per registration, with a little more accuracy on the 2 scenes tried. On the 30° tilted table no schedule helps: RANSAC's start is 0.7 m off (0 of 20 RANSAC runs near the truth) and ICP only slides one table along the other.</p>
 
     <!-- ================================================================ 2 -->
