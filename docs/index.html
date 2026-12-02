@@ -128,6 +128,7 @@
       <a href="#bbox">5 · Fit the boxes</a>
       <a href="#depth-scale">Extra: sensor effects</a>
       <a href="#presentation">Presentation day</a>
+      <a href="#presentation-results">Results of the 5 scenes</a>
       <a href="#commands">Run it</a>
     </nav>
 
@@ -608,6 +609,26 @@
       <tr><td>cena_5</td><td>stress_test3 (8 boxes)</td><td class="num">167 s</td><td class="num">0.973</td></tr>
       <tr><td><strong>all 5</strong></td><td>2 at a time</td><td class="num"><strong>7 min 43 s</strong></td><td class="num"><strong>0.962</strong></td></tr>
     </table></div>
+
+    <h3 id="presentation-results">The professor's 5 scenes (2 Dec)</h3>
+    <p>Run with <code>./run_presentation.py</code>, 2 at a time, <strong>7 min 9 s for all 5</strong>; no ground truth, so the verdicts come from the logs and the boxes.</p>
+    <div class="table-wrap"><table>
+      <tr><th>Scene</th><th>What it tests</th><th class="num">Time</th><th>Verdict</th></tr>
+      <tr><td>cena_1</td><td>registration, handheld cameras (not a ring)</td><td class="num">196 s</td><td class="bad">registration failed: scene doubled (table 2.18 × 1.34 m, 14 objects)</td></tr>
+      <tr><td>cena_2</td><td>other table (tilted ~5°), small box near the edge</td><td class="num">170 s</td><td class="best">table 1.04 × 0.73 m found; 80 mm box kept</td></tr>
+      <tr><td>cena_3</td><td>other colour and sizes (cube, long low box), 10 images</td><td class="num">166 s</td><td class="best">121³ cube, 102 × 400 × 80 box</td></tr>
+      <tr><td>cena_4</td><td>Level 3: touching, different heights, one stacked and rotated</td><td class="num">115 s</td><td class="best">split into 3; stacked box at z = 200.1 mm</td></tr>
+      <tr><td>cena_5</td><td>Level 4: 4 colours, flush pair, 40 mm box, one stacked</td><td class="num">118 s</td><td class="best">all 4; low box kept; stacked at z = 150.1 mm</td></tr>
+    </table></div>
+    <div class="figs">
+      <figure><img src="assets/presentation/cena_1.gif" alt="cena_1" loading="lazy" /><figcaption>cena_1: registration failed (doubled scene)</figcaption></figure>
+      <figure><img src="assets/presentation/cena_2.gif" alt="cena_2" loading="lazy" /><figcaption>cena_2: tilted table, small box at the edge</figcaption></figure>
+      <figure><img src="assets/presentation/cena_3.gif" alt="cena_3" loading="lazy" /><figcaption>cena_3: cube and long low box</figcaption></figure>
+      <figure><img src="assets/presentation/cena_4.gif" alt="cena_4" loading="lazy" /><figcaption>cena_4: Level 3, stacked and rotated</figcaption></figure>
+      <figure><img src="assets/presentation/cena_5.gif" alt="cena_5" loading="lazy" /><figcaption>cena_5: Level 4, flush pair, 40 mm box</figcaption></figure>
+      <figure><img src="assets/presentation/tilt_15.gif" alt="table tilted 15 degrees" loading="lazy" /><figcaption>Our scene, table tilted 15°: IoU 0.985 (green = ours, red = true)</figcaption></figure>
+    </div>
+    <p class="note">cena_1: turning off the ring closure and the refinement passes did not help, so the failure is in the first neighbour matches (7 handheld views, not enough overlap); the fix would be matching every camera against all the others. Table tilted 15° (our scene): registration 1.7 mm, all boxes within 2 mm in size, z = 0 on the tilted table.</p>
 
     <!-- ================================================================ run -->
     <h2 id="commands">Run it</h2>

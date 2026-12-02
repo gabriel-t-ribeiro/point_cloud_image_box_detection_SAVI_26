@@ -818,6 +818,37 @@ The professor's `git stash -u` / `git checkout <commit>` / `git checkout main` /
 
 **Known weak spots** (if a scene tests them): cameras not in a ring (`random_camera`: registration fails), two boxes of the same colour flush or stacked with the same footprint (cannot be solved, see Level 3), colours closer than $\Delta E_{2000} \approx 5$ (tested down to 5.51, see Level 4), a table tilted more than ~20° (registration often fails, see "Tilted table" in Part 2).
 
+## Presentation day results (2 December)
+
+The professor's 5 scenes (`Trabalho1/cenas_dia_apresentacao`, no ground truth), run with `./run_presentation.py` (3 ICP passes, `MIN_TABLE_FILL = 75 %`), **2 scenes at a time, 7 min 9 s for all 5**; results in `gw/results_presentation/` (commit `43a2b47`, tag `apresentacao`). Without ground truth there is no IoU: the verdicts come from the logs and the fitted boxes (dimensions in mm, length × width × height; z = height of the base above the table).
+
+| Scene | What it tests | Time | Boxes found | Verdict |
+|---|---|---:|---|---|
+| `cena_1` | registration, handheld cameras (not a ring, different heights and spacing, not all the way round), 7 images | 196 s | 179×259×140, 299×120×100, **798×1209×179** | ❌ registration failed: the scene came out doubled (table 2.18 × 1.34 m, 14 objects); the third "box" is a misplaced copy of the table and boxes |
+| `cena_2` | a different table (size, height, **tilted ~5°**), a small box near the edge | 170 s | 200×202×180, 240×162×120, **80×82×80** | ✅ table found from the data (1.04 × 0.73 m, 98 % covered); the 80 mm box near the edge kept |
+| `cena_3` | other colour and sizes (a cube, a long low box), 10 images | 166 s | 222×160×140, **102×400×80**, **121×121×120** | ✅ |
+| `cena_4` | Level 3: same colour, touching, two side by side with different heights, a third stacked and rotated | 115 s | 204×178×100, 301×205×200, 160×125×80 at **z = 200.1**, yaw 25° | ✅ one cluster split into 3; the stacked box rests on the 200 mm box |
+| `cena_5` | Level 4: 4 colours touching, two flush of the same height (only colour separates them), a very low box, one stacked and rotated | 118 s | 279×206×150, 201×206×150, **249×150×40**, 139×106×100 at **z = 150.1**, yaw −20° | ✅ the flush pair meets at the same seam (x ≈ 6.6 mm); the 40 mm box survives the 8 mm table cut; the stacked box rests on its support |
+
+![cena_1](docs/assets/presentation/cena_1.gif) ![cena_2](docs/assets/presentation/cena_2.gif) ![cena_3](docs/assets/presentation/cena_3.gif)
+![cena_4](docs/assets/presentation/cena_4.gif) ![cena_5](docs/assets/presentation/cena_5.gif)
+
+*The fit of each scene replayed from `optimization_trace.json` (green = our boxes over the aggregated cloud). Made with `./show_result.py --scene <scene> --gif <file> --no_window`.*
+
+**`cena_1` (why it failed).** Our registration chains each camera to the previous one and assumes overlapping neighbours around a ring. Turning off the ring closure, the refinement passes, or both did not help (still ~2.15 × 1.30 m table, 13 objects), so the error is in the first neighbour matches: with 7 handheld views on an irregular path, consecutive views do not overlap enough for FPFH + RANSAC. The fix (not done): match each camera against all the others and keep the best-supported pairs (a pose graph), instead of only its neighbour. The professor's question for this scene — some box faces are never seen: the bounding box stops at the last points, so it is short on the unseen side; our fit's face-support term only penalises *visible* faces, so on the unseen side the size regularisation decides.
+
+**A table tilted 15°** (our scene, the professor's new simulator, `gw/configs/tilt_15.json`, `level_4` layout; results in `gw/results_extra/tilt_15/`): registration 1.7 mm, table found 98 % covered, **IoU 0.985** (bounding box 0.937), 2.5 min.
+
+| Box | Ours: centre (mm) · size (mm) | True: centre (mm) · size (mm) |
+|---|---|---|
+| 1 | (−149.5, −3.4) · 301 × 222 × 150 | (−150, 0) · 300 × 220 × 150 |
+| 2 | (90.8, −6.7) · 180 × 222 × 150 | (90, 0) · 180 × 220 × 150 |
+| 3 | (−26.9, 185.8) · 200 × 160 × 150 | (−30, 190) · 200 × 160 × 150 |
+
+![15° tilted table](docs/assets/presentation/tilt_15.gif)
+
+*Green = our boxes, red = true boxes. Everything is measured in the table's own frame (z = the measured normal of the tilted table), so the tilt does not show in the boxes: all at z = 0, sizes within 2 mm; the common −0.8° yaw is our table frame turned 0.8° relative to the simulator's. The configs of the tilted scenes are in `gw/configs/` (`tilt_15.json`, `tilt_x30.json`, `tilt_y30.json`).*
+
 ## Getting the professor's updates
 
 `SAVI_26-27/` is a git submodule pointing to our fork `gabriel-t-ribeiro/SAVI_26-27` (remote `origin`), whose `upstream` is the professor's repository. The fork has our commits on top of his: two new sensor effects in the simulator (depth scale error and depth quantization, extra, see above). Our pipeline code never goes there (it lives in `gw/`).
