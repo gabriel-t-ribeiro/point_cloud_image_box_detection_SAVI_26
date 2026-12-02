@@ -628,6 +628,7 @@
       <figure><img src="assets/presentation/cena_5.gif" alt="cena_5" loading="lazy" /><figcaption>cena_5: Level 4, flush pair, 40 mm box</figcaption></figure>
       <figure><img src="assets/presentation/tilt_15.gif" alt="table tilted 15 degrees" loading="lazy" /><figcaption>Our scene, table tilted 15°: IoU 0.985 (green = ours, red = true)</figcaption></figure>
     </div>
+    <figure><img src="assets/presentation/cena_1_floating_box.png" alt="cena_1: a box floating in the air" loading="lazy" /><figcaption>cena_1 in the 3D view: a box floats in the air above the sofa and the table and boxes appear more than once — the cameras that saw them were placed wrongly. Easy to flag: a box with nothing under it and outside the table (alone not proof — stress_test3 has a box that floats on purpose — but with a table found far too big, 2.18 × 1.34 m, it is).</figcaption></figure>
     <p class="note">cena_1: turning off the ring closure and the refinement passes did not help, so the failure is in the first neighbour matches (7 handheld views, not enough overlap); the fix would be matching every camera against all the others. Table tilted 15° (our scene): registration 1.7 mm, all boxes within 2 mm in size, z = 0 on the tilted table.</p>
 
     <!-- ================================================================ run -->

@@ -835,6 +835,10 @@ The professor's 5 scenes (`Trabalho1/cenas_dia_apresentacao`, no ground truth), 
 
 *The fit of each scene replayed from `optimization_trace.json` (green = our boxes over the aggregated cloud). Made with `./show_result.py --scene <scene> --gif <file> --no_window`.*
 
+![cena_1: a box floating in the air](docs/assets/presentation/cena_1_floating_box.png)
+
+*`cena_1` seen in the 3D view of `./show_result.py` (aggregated cloud with our camera poses): on the right a box **floats in the air** above the sofa, and the table and the boxes appear more than once at different angles. A real box cannot float there: the cameras that saw it were placed wrongly, so their copy of the box lands in the wrong place. This makes a registration failure easy to spot, and it can be checked automatically: a box (or a cluster of points) with no support under it — neither the table nor another box — and outside the table's rectangle. On its own "floating" is not proof (`stress_test3` has a box that really floats, on purpose, over the table), but together with a table found much too big (2.18 × 1.34 m here) it is.*
+
 **`cena_1` (why it failed).** Our registration chains each camera to the previous one and assumes overlapping neighbours around a ring. Turning off the ring closure, the refinement passes, or both did not help (still ~2.15 × 1.30 m table, 13 objects), so the error is in the first neighbour matches: with 7 handheld views on an irregular path, consecutive views do not overlap enough for FPFH + RANSAC. The fix (not done): match each camera against all the others and keep the best-supported pairs (a pose graph), instead of only its neighbour. The professor's question for this scene — some box faces are never seen: the bounding box stops at the last points, so it is short on the unseen side; our fit's face-support term only penalises *visible* faces, so on the unseen side the size regularisation decides.
 
 **A table tilted 15°** (our scene, the professor's new simulator, `gw/configs/tilt_15.json`, `level_4` layout; results in `gw/results_extra/tilt_15/`): registration 1.7 mm, table found 98 % covered, **IoU 0.985** (bounding box 0.937), 2.5 min.
