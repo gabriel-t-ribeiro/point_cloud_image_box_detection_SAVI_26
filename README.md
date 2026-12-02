@@ -441,6 +441,10 @@ Each box is parameterized by 7 variables in the table frame: $(x, y, z, \text{ya
 ![level_3_heights: final fit](docs/assets/optimization/level_3_heights_3_final.png)
 ![level_3_heights: cost per iteration](docs/assets/optimization/level_3_heights_4_cost.png)
 
+![stress_test3: a box floating above the table](docs/assets/optimization/stress_test3_floating_box.png)
+
+*stress_test3 in the 3D view of `./show_result.py` (aggregated cloud with our camera poses): the box on the right **floats in the air** above the table, with nothing under it — on purpose, it is part of this stress scene. It is easy to detect in our result: its fitted base is at **z = 102 mm** (249 × 183 × 148 mm, rotated 26°) and no fitted box ends at that height under it, so it is neither on the table nor stacked. The fit keeps it there: the table snap only applies to boxes that start below 2.5 cm, and the contact residual only to a box with another box under it. (Before the outlier filter, ~100 mixed pixels under its edge pulled its bottom 8 mm down.)*
+
 *End-to-end optimization on `stress_test3` (8 boxes in 4 clusters, mean 3D IoU `0.967`, green = estimated, red = ground truth):*
 
 ![stress_test3 optimization animation](docs/assets/optimization/stress_test3_fit.gif)
@@ -834,10 +838,6 @@ The professor's 5 scenes (`Trabalho1/cenas_dia_apresentacao`, no ground truth), 
 ![cena_4](docs/assets/presentation/cena_4.gif) ![cena_5](docs/assets/presentation/cena_5.gif)
 
 *The fit of each scene replayed from `optimization_trace.json` (green = our boxes over the aggregated cloud). Made with `./show_result.py --scene <scene> --gif <file> --no_window`.*
-
-![cena_1: a box floating in the air](docs/assets/presentation/cena_1_floating_box.png)
-
-*`cena_1` seen in the 3D view of `./show_result.py` (aggregated cloud with our camera poses): on the right a box **floats in the air** above the sofa, and the table and the boxes appear more than once at different angles. A real box cannot float there: the cameras that saw it were placed wrongly, so their copy of the box lands in the wrong place. This makes a registration failure easy to spot, and it can be checked automatically: a box (or a cluster of points) with no support under it — neither the table nor another box — and outside the table's rectangle. On its own "floating" is not proof (`stress_test3` has a box that really floats, on purpose, over the table), but together with a table found much too big (2.18 × 1.34 m here) it is.*
 
 **`cena_1` (why it failed).** Our registration chains each camera to the previous one and assumes overlapping neighbours around a ring. Turning off the ring closure, the refinement passes, or both did not help (still ~2.15 × 1.30 m table, 13 objects), so the error is in the first neighbour matches: with 7 handheld views on an irregular path, consecutive views do not overlap enough for FPFH + RANSAC. The fix (not done): match each camera against all the others and keep the best-supported pairs (a pose graph), instead of only its neighbour. The professor's question for this scene — some box faces are never seen: the bounding box stops at the last points, so it is short on the unseen side; our fit's face-support term only penalises *visible* faces, so on the unseen side the size regularisation decides.
 
