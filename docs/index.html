@@ -168,7 +168,7 @@
       <tr><td>stress_test3</td><td class="num">2.7 mm / 0.15°</td><td class="num">5.4 mm (004)</td></tr>
     </table></div>
     <figure><img src="assets/registration/level_1_overlay.png" alt="level_1: cloud with our poses over the cloud with the true poses" loading="lazy" /><figcaption>The aggregated cloud built with our poses (orange) over the one built with the true poses (blue), seen from above and as a 2 cm side slice. Left: ours — the two coincide (2.5 mm). Right, for comparison: a registration that lost cameras 005–007 (a candidate pruning we tried and reverted): a second table and a ghost wall inside the box. Made with <code>./registration_study.py overlay …</code>.</figcaption></figure>
-    <details><summary>The three questions of Part 1, each with an experiment</summary>
+    <details open><summary>The three questions of Part 1, each with an experiment</summary>
     <p><strong>Without the background (only the table and the boxes), ICP gets much worse:</strong> 2.7 → 13.9 mm mean, 35 mm at camera 004 (<code>./registration_study.py background</code>). Point-to-plane ICP measures distances along the normals. The table is one plane: it fixes the height and the tilt (3 of the 6 degrees of freedom) but the clouds can still slide along it and turn around its normal at almost no cost; the small, partly hidden box walls barely stop that. The room (floor, walls, furniture) has surfaces facing every way and fixes all six.</p>
     <p><strong>Chaining adds up the errors:</strong> $T_{0,i} = T_{0,i-1}T_{i-1,i}$. The chain alone (ring closure included) peaks at 14.8 mm at camera 004; the 3 refinement passes bring the mean from 7.1 to 3.1 mm and the last camera ends 1.8 mm from the first (<code>./registration_study.py chain</code>).</p>
     <p><strong>Registration errors in the aggregated cloud:</strong> each camera's copy of every surface is shifted by its pose error, so walls get thicker or doubled and the boxes come out a few mm off: level_1 is 0.999 IoU with the true poses and 0.977 with ours; with 3 cameras lost it falls to 0.507 (the figure, right).</p>
@@ -202,7 +202,7 @@
     </table></div>
     <p class="note">The correction mostly gives the segmentation its points back; the IoU hardly changes because the colour split uses chromaticity (which ignores the gain). On scenes without exposure changes it estimates $s \approx 1$, $b \approx 0$ and changes nothing.</p>
     <figure><img src="assets/photometry/level_4_exposure.png" alt="level_4_exposure: the 8 images as taken and corrected, estimated vs true gain and bias" loading="lazy" /><figcaption>level_4 with exposure changes. Top: the 8 images as the cameras took them — the same table and boxes are brighter in some and darker in others. Middle: the same images corrected to image 000's exposure with our estimated $s_{i0}, b_{i0}$ (the correction <code>main.py</code> applies to the clouds). Bottom: estimated against true gain and bias (<code>ground_truth.json</code>, only to compare). Made with <code>./photometry_plot.py</code>.</figcaption></figure>
-    <details><summary>Estimated vs true gain and bias, per image</summary>
+    <details open><summary>Estimated vs true gain and bias, per image</summary>
     <div class="table-wrap"><table>
       <tr><th>image</th><th class="num">s (ours)</th><th class="num">s (true)</th><th class="num">b (ours)</th><th class="num">b (true)</th></tr>
       <tr><td>001</td><td class="num">1.025</td><td class="num">1.027</td><td class="num">+0.017</td><td class="num">+0.016</td></tr>
@@ -271,7 +271,7 @@
     <figure><img src="assets/segmentation/big_boxes_candidates.png" alt="big_boxes: table plane candidates" /><figcaption>big_boxes (four 40 × 30 × 12 cm boxes): the four tops form a 0.87 × 0.69 m plane, 98 % covered and closer to camera 000 than the table — rejected because it lies on the table. Plane 2 is the table surface found twice.</figcaption></figure>
     <figure><img src="assets/segmentation/coverage_trap.png" alt="MIN_TABLE_FILL is a shape test: real table vs a plane through box tops" loading="lazy" /><figcaption><strong>Why <code>MIN_TABLE_FILL</code> is a shape test, not a size test.</strong> stress_test3: RANSAC sometimes finds a level plane through the box tops of the same height (orange: the rims of two box clusters and the top of the small box). The coverage asks how much of the rectangle around a plane's points is filled: the real table is one solid surface (97 %), this plane is islands (61 %). At 60 % it passed and won in ~1 of 8 runs (IoU 0.373); at 75 % it is rejected (0 of 8), and every real table in our 20 scenes is 94–98 %. Its rectangle sticks out of the table (left), which is why the "lies on the table" rule could not catch it. With 75 % and 3 ICP passes, stress_test3 end to end: IoU 0.982 in 118 s. Made with <code>./coverage_trap_plot.py</code>.</figcaption></figure>
     <figure><img src="assets/segmentation/big_boxes_coverage.png" alt="big_boxes: coverage grid" /><figcaption>The chosen table's coverage grid: 58 % without filling (it would fail the 75 % test), 99 % with the box footprints filled (blue).</figcaption></figure>
-    <details><summary>A harder case: big_boxes_edge</summary>
+    <details open><summary>A harder case: big_boxes_edge</summary>
     <figure><img src="assets/segmentation/big_boxes_edge_candidates.png" alt="big_boxes_edge: table plane candidates" /><figcaption>Boxes 2 cm from the table edges: two small planes rejected by area, and a plane tilted through the box tops and the table rejected by the stack rule.</figcaption></figure>
     </details>
     <p>Right table out of 6 RANSAC seeds, adding one fix at a time (clouds aggregated with the true poses, so registration does not count):</p>
@@ -466,7 +466,7 @@
     </table></div>
     <p>The program warns that the second box was added only because <code>--num_boxes</code> asks for it; without <code>--num_boxes</code> both scenes give one box, the honest answer. Only information that is not in the geometry solves them: a colour difference (level_3_stacked, level 4) or a visible gap or step.</p>
 
-    <details><summary>All the error metrics: the assignment's bounding box vs least squares</summary>
+    <details open><summary>All the error metrics: the assignment's bounding box vs least squares</summary>
     <p>Open3D's minimal oriented bounding box (<code>--bbox open3d_minimal</code>) against our fit, end to end with our poses, without <code>--num_boxes</code>. Mean absolute error over the true boxes; a true box with no match counts as IoU 0.</p>
     <div class="table-wrap"><table>
       <tr><th>Scene</th><th>Method</th><th class="num">IoU</th><th class="num">position (mm)</th><th class="num">yaw (°)</th><th class="num">L (mm)</th><th class="num">W (mm)</th><th class="num">H (mm)</th></tr>
@@ -490,7 +490,7 @@
     <p class="note">Where both find the boxes, position and yaw are alike; the bounding box is 5–12 mm too long and wide and ~4 mm too tall (it encloses the noisy points), the fit is within 0–4 mm and its height within 0.1 mm. Where a cluster holds several boxes, the bounding box covers all of them.</p>
     </details>
 
-    <details><summary>The five questions of Part 3</summary>
+    <details open><summary>The five questions of Part 3</summary>
     <ol>
       <li><strong>Can a box grow without the error growing?</strong> Yes, with only the point → surface distance: it asks every point to be near some face, never every face to have points, so a box grows for free behind faces no camera sees (three thin slabs covering level_4's footprint: IoU 0.142). Fixed with face support (empty visible faces cost), interior points counted by their distance to the nearest face, bottoms on the table or on the box below, and a small pull on $L + W$.</li>
       <li><strong>Can two boxes occupy the same space?</strong> Each point takes its closest box, so a duplicate box is free and two neighbours can overlap to share the seam. We add the penetration depth of every pair (separating axes: the 4 horizontal face normals and z), weighted 500, and keep a split only if it lowers the cost by more than 30 %.</li>
@@ -500,7 +500,7 @@
     </ol>
     </details>
 
-    <details><summary>Tested, not kept: weighting each point by its depth noise</summary>
+    <details open><summary>Tested, not kept: weighting each point by its depth noise</summary>
     <p>The simulator's depth noise grows with depth, $\sigma = \sigma_d\, z^2$ ($\sigma_d$ = <code>depth_std</code>), so we tried dividing each point's distance residual by its $\sigma$ (relative to the median depth). stress_test3 with the true poses: 0.994 → 0.992 IoU, 25.7 → 16.0 s; on the other 9 scenes the IoU changed by at most 0.001. No gain in accuracy: the 2 mm voxels over 8 cameras already average the random noise, and what is left is mostly camera misalignment, a systematic offset the weights do not describe. Only faster, not worth the small IoU loss.</p>
     </details>
     <details open><summary>Level 4 with wrong colours: colour in the objective vs splitting by colour first</summary>
