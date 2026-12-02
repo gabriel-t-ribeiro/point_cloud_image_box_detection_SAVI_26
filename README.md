@@ -343,16 +343,20 @@ The professor added an optional tilt of the table top to the simulator (the came
 
 Table detection on the true poses, 22 scenes × 3 runs (right = table normal within 3° of the true one and 1.2 × 0.8 m): **65/66**, all 54 runs of our 18 scenes still right, the tilted ones 11/12 (the miss is the steepest, 20° + 30°). End to end (our registration, `--num_boxes` known):
 
-| Tilted scene | tilt (about x, y) | before | after |
-|---|---|---:|---:|
-| `level_2` layout | 10°, 0° | 0.990 | 0.987 |
-| `level_4` layout | 15°, 10° | 0.974 | 0.974 |
-| `level_3_heights` layout | 0°, 25° | **0.000** (no table) | **0.955** |
-| `level_2` layout | 20°, 30° | — | 0.125 / 0.000 (2 runs: registration fails) |
-| `level_4` layout | 25°, 0° | — | 0.413 (registration 161 mm) |
-| `level_2` layout | 30°, 0° | — | **0.987** |
-| `level_4` layout | 0°, 30° | — | 0.000 (registration fails) |
-| `level_3_heights` layout | 0°, 30° | — | 0.102 (registration fails) |
+End to end (our registration, `--num_boxes` known, one run each unless noted), ordered by how much the table is tilted. "Total tilt" is the angle between the table and the floor; the tilt is given as rotations about the table's x and y axes.
+
+| Total tilt | about x, y | Box layout | Registration error (mean) | 3D IoU | Verdict |
+|---:|---|---|---:|---:|---|
+| 10° | 10°, 0° | `level_2` | 1.5 mm | 0.987 | works |
+| 18° | 15°, 10° | `level_4` | 2.5 mm | 0.974 | works |
+| 25° | 0°, 25° | `level_3_heights` | 2.9 mm | 0.955 | works (**0.000 before the table fixes**: no table found) |
+| 25° | 25°, 0° | `level_4` | 161 mm | 0.413 | registration partly fails |
+| 30° | 30°, 0° | `level_2` | 3.0 mm | 0.987 | works |
+| 30° | 0°, 30° | `level_4` | 912 mm | 0.000 | registration fails |
+| 30° | 0°, 30° | `level_3_heights` | 1111 mm | 0.102 | registration fails |
+| 36° | 20°, 30° | `level_2` | 1390 mm | 0.125 / 0.000 | registration fails (2 runs) |
+
+**Reading it:** up to 18° every scene works; from 25° on, 2 of 6 work and it depends on the scene; every failure is a **registration** failure (cameras 0.16–1.4 m off), never the table detection (with the true poses the tilted table is found in 11 of 12 runs). These runs used 2 ICP passes and `MIN_TABLE_FILL = 60 %` (before the 2 Dec changes); the ICP passes cannot fix these failures (see below: RANSAC's start is wrong).
 
 **So the table detection works on a tilted table, but above ~20° the registration often fails** (4 of the 6 scenes tilted 25° or more), depending on the layout — `level_2` at 30° works, `level_4` at 25° does not. It is not the table detection: registration does not use the table at all. In every failure the same thing happens: the first link of the chain (camera 001 against 000) gets a wrong pose, cameras 002–006, chained from it, follow it (~90° off, but consistent with each other), while 007, matched directly with 000 (ring closure), is right (6 mm); the refinement passes cannot recover from a consistent wrong group. The same cameras with the table flat register at 3 mm. **The wrong pose comes from RANSAC, not from ICP:** in 20 RANSAC runs between cameras 000 and 001 of the 30° scene, none gave a start within 6 cm / 5° of the truth, and no ICP schedule can recover from 0.5–0.7 m (see "How many ICP passes" above). Possible fixes (not done): try camera 001 also against camera 002 (more neighbours for RANSAC), or use the disagreement between the chain and the direct match of 007 (~90°) to flag the broken link and re-register that part of the ring.
 

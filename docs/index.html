@@ -297,7 +297,19 @@
       <li><strong>More planes only when needed:</strong> the tilted table came 11th of 12 RANSAC planes (floor layers and walls first). 20 planes for every scene broke stress_test3 (a plane through box tops won), so only when the table chosen has no object on it we look for 24 planes and choose again.</li>
       <li><strong>Same surface = same height and parallel:</strong> a level plane through the tilted table's middle line "covered" the real table; now the two must be within 10°, and a bigger plane takes the place of the smaller copies it covers.</li>
     </ol>
-    <p>Table detection, 22 scenes × 3 runs: <strong>65/66</strong> (all 54 runs of our scenes still right). End to end: 10° 0.987, 15°+10° 0.974, 25° (y) <strong>0.000 → 0.955</strong>, 30° (x, level_2 layout) 0.987 — but 25° (x, level_4 layout) 0.413 and 30° (y) twice and 20°+30° fail in <strong>registration</strong>: camera 001's match with 000 is wrong, 002–006 follow it (consistent with each other, ~90° off), 007 (matched directly with 000) is right. Above ~20° it depends on the layout. Possible fix (not done): detect the ring's disagreement and re-register that part.</p>
+    <p>Table detection, 22 scenes × 3 runs: <strong>65/66</strong> (all 54 runs of our scenes still right). End to end, ordered by how much the table is tilted:</p>
+    <div class="table-wrap"><table>
+      <tr><th class="num">total tilt</th><th>about x, y</th><th>box layout</th><th class="num">registration</th><th class="num">3D IoU</th><th>verdict</th></tr>
+      <tr><td class="num">10°</td><td>10°, 0°</td><td>level_2</td><td class="num">1.5 mm</td><td class="num best">0.987</td><td>works</td></tr>
+      <tr><td class="num">18°</td><td>15°, 10°</td><td>level_4</td><td class="num">2.5 mm</td><td class="num best">0.974</td><td>works</td></tr>
+      <tr><td class="num">25°</td><td>0°, 25°</td><td>level_3_heights</td><td class="num">2.9 mm</td><td class="num best">0.955</td><td>works (0.000 before the table fixes)</td></tr>
+      <tr><td class="num">25°</td><td>25°, 0°</td><td>level_4</td><td class="num">161 mm</td><td class="num">0.413</td><td>registration partly fails</td></tr>
+      <tr><td class="num">30°</td><td>30°, 0°</td><td>level_2</td><td class="num">3.0 mm</td><td class="num best">0.987</td><td>works</td></tr>
+      <tr><td class="num">30°</td><td>0°, 30°</td><td>level_4</td><td class="num bad">912 mm</td><td class="num bad">0.000</td><td>registration fails</td></tr>
+      <tr><td class="num">30°</td><td>0°, 30°</td><td>level_3_heights</td><td class="num bad">1111 mm</td><td class="num bad">0.102</td><td>registration fails</td></tr>
+      <tr><td class="num">36°</td><td>20°, 30°</td><td>level_2</td><td class="num bad">1390 mm</td><td class="num bad">0.125 / 0.000</td><td>registration fails (2 runs)</td></tr>
+    </table></div>
+    <p>Up to 18° every scene works; from 25° on it depends on the scene (2 of 6 work), and every failure is in <strong>registration</strong>, not the table: camera 001's RANSAC start is wrong (0 of 20 runs near the truth at 30°), cameras 002–006 chained from it follow, 007 (matched directly with 000) is right. Possible fixes (not done): try camera 001 also against 002, or use the ring's disagreement to flag the broken link.</p>
 
     <!-- ================================================================ 4 -->
     <h2 id="part2"><span class="step">4</span>Separate the objects</h2>
