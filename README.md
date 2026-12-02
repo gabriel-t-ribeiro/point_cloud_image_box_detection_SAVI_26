@@ -11,6 +11,7 @@ SAVI_26-27/          professor's course repository (git submodule, our fork): on
 docs/                GitHub Pages companion site (interactive extras, not a replacement for this README)
 gw/                  our code
     main.py                  entry point: ./main.py --scene <folder> --num_boxes N
+    demo.sh                  one command: our saved result on stress_test3 in a 3D window (./demo.sh run: compute it again)
     run_presentation.py      presentation day: run main.py on every scene of a folder, save the results
     show_result.py           show a saved result (boxes over the cloud, optional GIF) without running again
     registration.py          Part 1 – align the cameras (FPFH + RANSAC + ICP)
@@ -18,6 +19,7 @@ gw/                  our code
     segmentation_recall_plot.py  Part 2 figure: where the segmentation loses points (recall)
     level3_ambiguity_plot.py Part 3 figure: Level 3 cases that cannot be solved (cost as the seam moves)
     photometry_plot.py       Extra figure: the images before / after the exposure correction
+    photometry_cloud_plot.py Extra figure: the point cloud before / after the exposure correction
     colour_weight_study.py   Level 4: how to weigh colour vs geometry (COLOUR_SIGMA sweep with wrong colours)
     segmentation_result_plot.py  Part 2 figure: the segmented objects over the grey cloud
     depth_scale_plot.py      Extra figure: what a per-camera depth scale error does to a cloud
@@ -43,6 +45,17 @@ gw/                  our code
 ```
 
 ## Tutorial: running the code
+
+### Quick look: one command
+
+After steps 1–2 below (clone with the submodule, install the packages in `.venv`):
+
+```bash
+cd gw && ./demo.sh
+```
+
+shows our saved result on `stress_test3` (8 boxes: touching, stacked, one floating) in ~15 s, without computing anything: the boxes are printed, and a 3D window opens with our boxes (green) and the true boxes (red) over the point cloud (drag to rotate, scroll to zoom, `Q` to close). `./demo.sh run` runs the whole program on the scene first (~2 min) and prints the errors against the ground truth; `./demo.sh run scenes/level_4 3` does the same on another scene.
+
 
 ### 1. Get the code (with the submodule)
 
@@ -286,6 +299,10 @@ Comparing in camera $i$'s raw colour space avoids the trivial scale-shrink bias 
 
 *`level_4` with `--exposure_changes`. Top: the 8 images as the cameras took them (the same table and boxes look brighter in some, e.g. `007`, and darker in others, e.g. `004`). Middle: the same images corrected to image `000`'s exposure with our estimated $s_{i0}, b_{i0}$ — the correction `main.py` applies to the clouds' colours, applied here to the images to show it. Bottom: estimated vs. true gain and bias (`ground_truth.json`, only to compare). Reproduce from `gw/`: `./photometry_plot.py --output ../docs/assets/photometry/level_4_exposure.png` (~90 s, it runs our registration first).*
 
+![level_4_exposure: the point cloud before and after the correction](docs/assets/photometry/level_4_exposure_cloud.png)
+
+*The same correction on the **point cloud** (`level_4_exposure`, our camera poses, seen from above the table). Left: the colours as the 8 cameras recorded them, each with its own exposure — every surface is a speckle of brighter and darker points (one shade per camera, see the zoom). Right: after correcting every image to image `000`'s exposure, each surface has one colour. This is what the colour split and the colour term of the fit work on. Reproduce from `gw/`: `./photometry_cloud_plot.py --output ../docs/assets/photometry/level_4_exposure_cloud.png` (~10 s).*
+
 #### Estimated vs. Ground-Truth Gain ($s_{i0}$) and Bias ($b_{i0}$) on `level_4`
 
 | Image | $s$ (estimated) | $s$ (ground truth) | $b$ (estimated) | $b$ (ground truth) |
@@ -495,23 +512,23 @@ The assignment's base method (Open3D's minimal oriented bounding box, `--bbox op
 | Scene | Method | 3D IoU | position (mm) | z (mm) | yaw (°) | length (mm) | width (mm) | height (mm) |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
 | `level_1` | Open3D minimal OBB | 0.892 | 2.7 | 0.1 | 0.07 | 12.0 | 9.0 | 4.0 |
-|  | least squares | $\color{green}{\textbf{0.976}}$ | 2.0 | 0.1 | 0.06 | 1.3 | 3.7 | 0.1 |
+|  | least squares | **0.976** | 2.0 | 0.1 | 0.06 | 1.3 | 3.7 | 0.1 |
 | `level_2` | Open3D minimal OBB | 0.887 | 2.5 | 0.0 | 0.12 | 9.7 | 8.1 | 4.3 |
-|  | least squares | $\color{green}{\textbf{0.987}}$ | 0.8 | 0.0 | 0.11 | 1.0 | 0.9 | 0.0 |
+|  | least squares | **0.987** | 0.8 | 0.0 | 0.11 | 1.0 | 0.9 | 0.0 |
 | `level_3_aligned` | Open3D minimal OBB | 0.308 | 73.7 | 0.0 | 0.15 | 17.2 | 159.9 | 4.1 |
-|  | least squares | $\color{green}{\textbf{0.334}}$ | 73.6 | 0.0 | 0.12 | 151.9 | 8.8 | 0.0 |
+|  | least squares | **0.334** | 73.6 | 0.0 | 0.12 | 151.9 | 8.8 | 0.0 |
 | `level_3_heights` | Open3D minimal OBB | 0.299 | 79.8 | 0.0 | 0.22 | 10.1 | 168.7 | 3.7 |
-|  | least squares | $\color{green}{\textbf{0.977}}$ | 1.8 | 0.1 | 0.09 | 1.1 | 1.6 | 0.1 |
+|  | least squares | **0.977** | 1.8 | 0.1 | 0.09 | 1.1 | 1.6 | 0.1 |
 | `level_3_rotated` | Open3D minimal OBB | 0.201 | 132.4 | 0.1 | 3.25 | 280.0 | 49.3 | 4.5 |
-|  | least squares | $\color{green}{\textbf{0.970}}$ | 2.2 | 0.1 | 0.03 | 1.3 | 2.2 | 0.1 |
+|  | least squares | **0.970** | 2.2 | 0.1 | 0.03 | 1.3 | 2.2 | 0.1 |
 | `level_3_widths` | Open3D minimal OBB | 0.284 | 90.6 | 0.0 | 0.03 | 186.5 | 12.3 | 4.0 |
-|  | least squares | $\color{green}{\textbf{0.968}}$ | 1.2 | 0.0 | 0.07 | 2.2 | 3.0 | 0.1 |
+|  | least squares | **0.968** | 1.2 | 0.0 | 0.07 | 2.2 | 3.0 | 0.1 |
 | `level_3_stacked` | Open3D minimal OBB | 0.898 | 2.0 | 1.7 | 0.15 | 8.2 | 6.5 | 4.6 |
-|  | least squares | $\color{green}{\textbf{0.978}}$ | 1.6 | 0.1 | 0.17 | 1.9 | 0.4 | 0.1 |
+|  | least squares | **0.978** | 1.6 | 0.1 | 0.17 | 1.9 | 0.4 | 0.1 |
 | `level_4` | Open3D minimal OBB | 0.891 | 3.7 | 0.1 | 0.15 | 4.7 | 10.4 | 3.9 |
-|  | least squares | $\color{green}{\textbf{0.964}}$ | 1.5 | 0.1 | 0.10 | 0.6 | 4.0 | 0.1 |
+|  | least squares | **0.964** | 1.5 | 0.1 | 0.10 | 0.6 | 4.0 | 0.1 |
 | `stress_test3` | Open3D minimal OBB | 0.150 | 139.8 | 0.2 | 0.42 | 135.8 | 60.1 | 52.2 |
-|  | least squares | $\color{green}{\textbf{0.973}}$ | 1.0 | 0.4 | 0.23 | 0.8 | 1.8 | 0.4 |
+|  | least squares | **0.973** | 1.0 | 0.4 | 0.23 | 0.8 | 1.8 | 0.4 |
 
 - **Where both find the boxes** (Levels 1, 2, 4, `level_3_stacked`), position and yaw are similar; the difference is in the **dimensions**: the bounding box is 5–12 mm too long and wide and ~4 mm too tall (it encloses the noisy points, see question 5 below), the least-squares box is within 0–4 mm (height within 0.1 mm).
 - **Where one cluster holds several boxes** (Level 3, `stress_test3`), the bounding box covers the whole cluster (errors of 10–28 cm) and the second box is missing; the least-squares split recovers them (errors of 1–3 mm), except `level_3_aligned` (flush boxes of the same size and colour: nothing in the data shows the second box, see below).

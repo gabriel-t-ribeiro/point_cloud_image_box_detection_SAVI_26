@@ -202,6 +202,7 @@
       <tr><td>with correction</td><td class="best">2.9 %</td><td class="best">0.92 / 0.91 / 0.91</td><td class="num">0.957</td></tr>
     </table></div>
     <p class="note">The correction mostly gives the segmentation its points back; the IoU hardly changes because the colour split uses chromaticity (which ignores the gain). On scenes without exposure changes it estimates $s \approx 1$, $b \approx 0$ and changes nothing.</p>
+    <figure><img src="assets/photometry/level_4_exposure_cloud.png" alt="the point cloud before and after the exposure correction" loading="lazy" /><figcaption>The same correction on the point cloud (level_4_exposure, from above the table). Left: as the cameras recorded the colours — every surface is a speckle of brighter and darker points, one shade per camera (see the zoom). Right: after the correction to image 000's exposure, each surface has one colour. Made with <code>./photometry_cloud_plot.py</code>.</figcaption></figure>
     <figure><img src="assets/photometry/level_4_exposure.png" alt="level_4_exposure: the 8 images as taken and corrected, estimated vs true gain and bias" loading="lazy" /><figcaption>level_4 with exposure changes. Top: the 8 images as the cameras took them — the same table and boxes are brighter in some and darker in others. Middle: the same images corrected to image 000's exposure with our estimated $s_{i0}, b_{i0}$ (the correction <code>main.py</code> applies to the clouds). Bottom: estimated against true gain and bias (<code>ground_truth.json</code>, only to compare). Made with <code>./photometry_plot.py</code>.</figcaption></figure>
     <details open><summary>Estimated vs true gain and bias, per image</summary>
     <div class="table-wrap"><table>
@@ -647,6 +648,7 @@
 
     <!-- ================================================================ run -->
     <h2 id="commands">Run it</h2>
+    <p><strong>One command:</strong> <code>cd gw && ./demo.sh</code> shows our saved result on stress_test3 (8 boxes) in a 3D window in ~15 s, with the true boxes in red; <code>./demo.sh run</code> computes it again (~2 min).</p>
 <pre><code>cd gw
 ./main.py --scene scenes/level_4 --num_boxes 3                     # writes result.json (+ optimization_trace.json)
 ./main.py --scene scenes/level_4 --num_boxes 3 --show              # all the 3D windows
