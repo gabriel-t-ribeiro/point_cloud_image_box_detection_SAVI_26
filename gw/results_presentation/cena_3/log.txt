@@ -1,0 +1,49 @@
+/Users/gabrielribeiro/Documents/GitHub/point_cloud_image_box_detection_SAVI/.venv/bin/python /Users/gabrielribeiro/Documents/GitHub/point_cloud_image_box_detection_SAVI/gw/main.py --scene ../../SAVI_26-27_professor/Trabalho1/cenas_dia_apresentacao/cena_3 --output /Users/gabrielribeiro/Documents/GitHub/point_cloud_image_box_detection_SAVI/gw/results_presentation/cena_3/result.json --save_plots --num_boxes 3
+
+  001: RANSAC fitness 0.505 (2 different answers, best from 000) | ICP fitness 0.312 rmse 6.2 mm
+  002: RANSAC fitness 0.437 (2 different answers, best from 001) | ICP fitness 0.375 rmse 6.1 mm
+  003: RANSAC fitness 0.579 (1 different answers, best from 002) | ICP fitness 0.500 rmse 6.0 mm
+  004: RANSAC fitness 0.543 (2 different answers, best from 003) | ICP fitness 0.355 rmse 5.9 mm
+  005: RANSAC fitness 0.468 (2 different answers, best from 004) | ICP fitness 0.430 rmse 5.9 mm
+  006: RANSAC fitness 0.534 (2 different answers, best from 005) | ICP fitness 0.490 rmse 5.8 mm
+  007: RANSAC fitness 0.552 (2 different answers, best from 006) | ICP fitness 0.571 rmse 5.6 mm
+  008: RANSAC fitness 0.481 (3 different answers, best from 007) | ICP fitness 0.588 rmse 6.0 mm
+  009: RANSAC fitness 0.425 (3 different answers, best from 000) | ICP fitness 0.555 rmse 6.1 mm
+  refinement pass 1 done
+  refinement pass 2 done
+  refinement pass 3 done
+Part 1 - registration    |████████████████████████████████████████| 42/42 [100%] in 2:36.8 (0.27/s) 
+
+  Photometric correction (each image vs image 000: c_i = s * c_000 + b)
+  image |     s |      b
+    000 | 1.000 | +0.000
+    001 | 0.998 | +0.002
+    002 | 0.998 | +0.001
+    003 | 0.996 | +0.002
+    004 | 0.995 | +0.003
+    005 | 0.996 | +0.003
+    006 | 0.994 | +0.004
+    007 | 0.994 | +0.004
+    008 | 0.993 | +0.005
+    009 | 0.992 | +0.006
+  aggregated cloud: 2517917 points (157 s)
+  table plane: 4 candidates, chosen the plane at 1.29 m from camera 0 (1.24 x 0.83 m), 99% covered
+  table 1.24 x 0.83 m, 130437 points above it, 3 objects: [54125, 46678, 28163] points
+Part 2 - segmentation    |████████████████████████████████████████| 1/1 [100%] in 6.1s (0.16/s) 
+  WARNING: 3 region(s) of the cloud (751 face points) are not explained by the 3 boxes: there may be more boxes than --num_boxes 3, or a box is badly placed
+Part 3 - boxes           |████████████████████████████████████████| 6 it in 1.4s (4.17 it/s) 
+  saved /Users/gabrielribeiro/Documents/GitHub/point_cloud_image_box_detection_SAVI/gw/results_presentation/cena_3/optimization_cost.png
+  saved /Users/gabrielribeiro/Documents/GitHub/point_cloud_image_box_detection_SAVI/gw/results_presentation/cena_3/optimization_params.png
+
+Part 3 - boxes (bounding box: planes)
+  Box(x=0.050, y=-0.200, z=0.000, yaw=-29.6 deg, 0.222 x 0.160 x 0.140)
+  Box(x=0.147, y=0.201, z=0.000, yaw=-44.6 deg, 0.103 x 0.400 x 0.080)
+  Box(x=-0.353, y=0.147, z=0.000, yaw=10.4 deg, 0.120 x 0.120 x 0.120)
+
+Part 3 - boxes (optimization, geometry + colour)
+  Box(x=0.050, y=-0.200, z=0.000, yaw=-29.6 deg, 0.222 x 0.160 x 0.140)
+  Box(x=0.147, y=0.201, z=0.000, yaw=-44.6 deg, 0.102 x 0.400 x 0.080)
+  Box(x=-0.353, y=0.147, z=0.000, yaw=10.5 deg, 0.121 x 0.121 x 0.120)
+
+Wrote /Users/gabrielribeiro/Documents/GitHub/point_cloud_image_box_detection_SAVI/gw/results_presentation/cena_3/result.json (165 s in total)
+Wrote /Users/gabrielribeiro/Documents/GitHub/point_cloud_image_box_detection_SAVI/gw/results_presentation/cena_3/optimization_trace.json

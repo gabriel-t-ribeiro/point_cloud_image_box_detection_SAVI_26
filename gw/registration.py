@@ -46,6 +46,7 @@ ICP_ROBUST_KERNEL = 0.0       # Tukey loss scale (m) in ICP; 0 = plain least squ
 MAX_DEPTH = 0.0               # drop points farther than this from the camera (m); 0 = keep all
 OUTLIER_NEIGHBOURS = 0        # statistical outlier removal (flying pixels); 0 = off
 OUTLIER_STD = 2.0
+RING_CLOSURE = True           # the last camera is also matched with camera 000 (cameras in a ring; False = open trajectory)
 REFINEMENT_PASSES = 3         # extra passes: each camera (000 too) re-aligned against ALL the others (0 = off)
 
 
@@ -208,7 +209,7 @@ def register_scene(clouds, names, verbose=True, progress=None):
         # so it gets RANSAC candidates against 000 too: in level_3_stacked, RANSAC 007 -> 006 gave
         # only wrong answers (~1 m slides) while 007 -> 000 was right every time.
         neighbours = [i - 1]
-        if i == len(clouds) - 1 and i - 1 != 0:
+        if RING_CLOSURE and i == len(clouds) - 1 and i - 1 != 0:
             neighbours.append(0)
         candidates = [(j, T_j_i) for j in neighbours
                       for T_j_i in ransac_candidates(features_clouds[i], features_clouds[j],
