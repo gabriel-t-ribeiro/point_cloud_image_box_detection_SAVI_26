@@ -23,6 +23,7 @@ gw/                  our code
     depth_scale_plot.py      Extra figure: what a per-camera depth scale error does to a cloud
     depth_quant_plot.py      Extra figure: depth quantization of a stereo camera
     sensor_effects_compare.py Extra: depth scale error vs quantization (registration, end to end, true poses)
+    icp_study.py             Part 1: 1 vs 2 vs 3 ICP passes and their tolerances (one pair with pictures, whole scenes)
     photometry.py            Extra  – gain/bias exposure correction across cameras
     segmentation.py          Part 2 – table plane, table frame, objects & chromaticity split
     contact_plot.py          side view of a stack fitted without / with the contact residual (Pages figure)
@@ -182,6 +183,51 @@ Without anything else the error would keep growing to the last camera, which wou
 
 **What effect do registration errors have on the aggregated cloud?** Each camera's points are placed with its own pose, so an error in a pose shifts that camera's copy of every surface. A few millimetres make the surfaces thicker and the walls slightly doubled, and the boxes come out a few mm too big or shifted: `level_1` reaches 3D IoU `0.999` with the true poses (Part 3 alone) and `0.977` end to end with our 2.5 mm registration; the shared wall of two touching boxes (`stress_test3`) moves by a few mm from run to run. A lost camera puts a whole rotated copy of the scene in the cloud (figure above, right): ghost walls inside the box and a second table, which the segmentation and the fit then have to explain — `level_1` fell to IoU `0.507` and `level_3_widths` to `0.209` in that run.
 
+#### How many ICP passes, and with which tolerance? (1 vs 2 vs 3 ICPs)
+
+In Parte 08 (exercise 3) running ICP twice — a coarse pass, then a fine one starting where the first ended — "improved results a lot", and our registration kept it: `ICP_THRESHOLDS = [0.04, 0.01]` (max correspondence distance of each pass). Why it helps: RANSAC works on 5 cm voxels, so its start can be several cm off; a pass with a small tolerance only "sees" correspondences closer than its tolerance and can stall, while a wide one pulls the cloud in but is also attracted by wrong pairs; going from wide to narrow gets both. `./icp_study.py` measures it.
+
+**One pair, the same RANSAC start** (`./icp_study.py pair --scene scenes/level_1`, camera 001 onto 000, ~10 s):
+
+| ICP schedule | error vs true pose | fitness at 1 cm | ICP time |
+|---|---:|---:|---:|
+| RANSAC start (no ICP) | 51.4 mm / 3.07° | 0.156 | — |
+| 1 ICP: 1 cm | 15.4 mm / 0.88° | 0.240 | 1.8 s |
+| 2 ICPs: 4 cm → 1 cm (ours) | 4.6 mm / 0.34° | 0.245 | 1.7 s |
+| 3 ICPs: 4 cm → 2 cm → 1 cm | **2.1 mm / 0.19°** | 0.247 | 2.7 s |
+| 2 ICPs: 2 cm → 1 cm | 3.3 mm / 0.26° | 0.247 | 1.8 s |
+
+![1 vs 2 vs 3 ICPs on one pair](docs/assets/registration/icp_passes_pair.png)
+
+*Camera 001 (orange) aligned onto camera 000 (blue) from the same RANSAC start, a 2 cm side slice through the box (top) and a zoom across its wall (bottom): from RANSAC the two copies of the wall are 13 mm apart; one fine pass leaves them a few mm apart, and more, gentler passes bring them together.*
+
+**Whole scenes** (`./icp_study.py scene --scene ...`: the full registration, chain + ring + 3 refinement passes, once per schedule; mean / worst camera error in mm, one run each; 3–4 scenes ran at the same time, so the times are only comparable with each other — 3 ICPs took ~10–20 % longer than 2, 2 cm → 1 cm ~15 % less):
+
+| Scene | 1 ICP: 1 cm | 2 ICPs: 4 → 1 cm (ours) | **3 ICPs: 4 → 2 → 1 cm** | 2 ICPs: 2 → 1 cm |
+|---|---:|---:|---:|---:|
+| `level_1` | 4.4 / 11.5 | 2.9 / 7.8 | 2.4 / 6.3 | 2.0 / 3.4 |
+| `level_2` | | 3.0 / 6.5 | **0.9 / 1.6** | 1.1 / 1.9 |
+| `level_3_heights` | | **2.1** / 7.1 | 3.3 / 5.5 | 2.5 / 5.2 |
+| `level_3_rotated` | | 2.4 / 5.6 | 1.8 / 3.4 | 2.6 / 6.1 |
+| `level_3_widths` | | 2.7 / 8.6 | 1.9 / 3.3 | **17.1 / 29.4** |
+| `level_3_stacked` | | 3.9 / 7.8 | 2.3 / 4.3 | 2.2 / 4.9 |
+| `level_4` | **41.3 / 86.6** | 4.1 / 6.6 | 3.0 / 4.2 | 3.3 / 4.9 |
+| `level_4_exposure` | | 4.5 / 8.4 | 2.9 / 4.1 | 3.2 / 4.6 |
+| `stress_test` | | 2.6 / 4.9 | 2.3 / 4.3 | **54.1 / 88.9** |
+| `stress_test2` | | 2.8 / 5.5 | 2.5 / 4.0 | 2.5 / 4.7 |
+| `stress_test3` | 5.5 / 9.7 | 3.4 / 6.6 | 1.7 / 2.9 | 1.8 / 3.7 |
+| **mean (11 scenes)** | | **3.1** | **2.3** | 2 failures |
+
+- **One pass is not enough:** a single 1 cm pass cannot pull in a start that is a few cm off (`level_4`: 41 mm).
+- **A narrower first pass is more precise but can fail:** 2 cm → 1 cm was the best in several scenes, but in 2 of 11 RANSAC's start was too far for 2 cm (17 and 54 mm).
+- **Three passes get both:** the 4 cm pass keeps the reach, the 2 cm pass gets close with fewer wrong correspondences, the 1 cm pass settles: never failed, better than 4 → 1 cm in 10 of 11 scenes, mean error 3.1 → 2.3 mm (−27 %), worst camera at most 6.3 mm instead of 8.6, for ~10–20 % more time.
+
+**On the tilted table it does not help** (`./icp_study.py pair --scene <30° tilted scene>`): there the RANSAC start itself is wrong — 737 mm / 33° off — and every schedule ends 0.5–0.7 m off: the ICP slides camera 001's table along camera 000's (one plane fixes only 3 of the 6 degrees of freedom, as in the background question above). Out of 20 RANSAC runs between these two cameras, **0** gave a start within 6 cm / 5° of the truth (on the 30° scene that works: 2 of 20, most others within 7–15 cm, which the coarse pass can pull in).
+
+![The same on the tilted table](docs/assets/registration/icp_passes_pair_tilt30.png)
+
+*30° tilted table: RANSAC's start is far off, and no ICP schedule recovers (top: the two tables end on the same plane, shifted). The wall zoom (bottom) is not meaningful here: the wall is tilted.*
+
 ### Extra — Photometric Correction (`gw/photometry.py`)
 
 When scenes are generated with `--exposure_changes`, each camera $i$ applies an unknown per-image gain and bias to R, G, and B: $c_i = s_i c + b_i$. We estimate each camera **relative to camera `000`** ($s_0 = 1, b_0 = 0$) using `scipy.optimize.least_squares` (`soft_l1`, `f_scale = 0.03`) on overlapping 3D point pairs within `5 mm` after registration (up to 3000 unclipped pairs per camera pair):
@@ -276,7 +322,7 @@ Table detection on the true poses, 22 scenes × 3 runs (right = table normal wit
 | `level_4` layout | 0°, 30° | — | 0.000 (registration fails) |
 | `level_3_heights` layout | 0°, 30° | — | 0.102 (registration fails) |
 
-**So the table detection works on a tilted table, but above ~20° the registration often fails** (4 of the 6 scenes tilted 25° or more), depending on the layout — `level_2` at 30° works, `level_4` at 25° does not. It is not the table detection: registration does not use the table at all. In every failure the same thing happens: the first link of the chain (camera 001 against 000) picks a wrong pose (low ICP fitness, ~0.2), cameras 002–006, chained from it, follow it (~90° off, but consistent with each other), while 007, matched directly with 000 (ring closure), is right (6 mm); the refinement passes cannot recover from a consistent wrong group. The same cameras with the table flat register at 3 mm. Possible fix (not done): the chain and the direct match of 007 disagree by ~90°, which flags a broken link — then re-register the cameras of that part of the ring against both neighbours.
+**So the table detection works on a tilted table, but above ~20° the registration often fails** (4 of the 6 scenes tilted 25° or more), depending on the layout — `level_2` at 30° works, `level_4` at 25° does not. It is not the table detection: registration does not use the table at all. In every failure the same thing happens: the first link of the chain (camera 001 against 000) gets a wrong pose, cameras 002–006, chained from it, follow it (~90° off, but consistent with each other), while 007, matched directly with 000 (ring closure), is right (6 mm); the refinement passes cannot recover from a consistent wrong group. The same cameras with the table flat register at 3 mm. **The wrong pose comes from RANSAC, not from ICP:** in 20 RANSAC runs between cameras 000 and 001 of the 30° scene, none gave a start within 6 cm / 5° of the truth, and no ICP schedule can recover from 0.5–0.7 m (see "How many ICP passes" above). Possible fixes (not done): try camera 001 also against camera 002 (more neighbours for RANSAC), or use the disagreement between the chain and the direct match of 007 (~90°) to flag the broken link and re-register that part of the ring.
 
 Why the tilt matters to the cameras (simulator ground truth): the cameras look down at the table at ~32°; tilting it by θ brings the downhill cameras to ~32° − θ above the table plane (at 35.5°, camera 003 is 3.5° *below* it). They still see the boxes' sides (15–16 k box points, vs 25–35 k), but the table top only edge-on or from under — less of the structure the pairwise match relies on near the table.
 
