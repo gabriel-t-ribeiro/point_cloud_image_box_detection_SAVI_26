@@ -390,23 +390,23 @@ The assignment's base method (Open3D's minimal oriented bounding box, `--bbox op
 | Scene | Method | 3D IoU | position (mm) | z (mm) | yaw (°) | length (mm) | width (mm) | height (mm) |
 |---|---|---:|---:|---:|---:|---:|---:|---:|
 | `level_1` | Open3D minimal OBB | 0.892 | 2.7 | 0.1 | 0.07 | 12.0 | 9.0 | 4.0 |
-| `level_1` | **least squares** | **0.976** | 2.0 | 0.1 | 0.06 | 1.3 | 3.7 | 0.1 |
+|  | least squares | $\color{green}{\textbf{0.976}}$ | 2.0 | 0.1 | 0.06 | 1.3 | 3.7 | 0.1 |
 | `level_2` | Open3D minimal OBB | 0.887 | 2.5 | 0.0 | 0.12 | 9.7 | 8.1 | 4.3 |
-| `level_2` | **least squares** | **0.987** | 0.8 | 0.0 | 0.11 | 1.0 | 0.9 | 0.0 |
+|  | least squares | $\color{green}{\textbf{0.987}}$ | 0.8 | 0.0 | 0.11 | 1.0 | 0.9 | 0.0 |
 | `level_3_aligned` | Open3D minimal OBB | 0.308 | 73.7 | 0.0 | 0.15 | 17.2 | 159.9 | 4.1 |
-| `level_3_aligned` | **least squares** | **0.334** | 73.6 | 0.0 | 0.12 | 151.9 | 8.8 | 0.0 |
+|  | least squares | $\color{green}{\textbf{0.334}}$ | 73.6 | 0.0 | 0.12 | 151.9 | 8.8 | 0.0 |
 | `level_3_heights` | Open3D minimal OBB | 0.299 | 79.8 | 0.0 | 0.22 | 10.1 | 168.7 | 3.7 |
-| `level_3_heights` | **least squares** | **0.977** | 1.8 | 0.1 | 0.09 | 1.1 | 1.6 | 0.1 |
+|  | least squares | $\color{green}{\textbf{0.977}}$ | 1.8 | 0.1 | 0.09 | 1.1 | 1.6 | 0.1 |
 | `level_3_rotated` | Open3D minimal OBB | 0.201 | 132.4 | 0.1 | 3.25 | 280.0 | 49.3 | 4.5 |
-| `level_3_rotated` | **least squares** | **0.970** | 2.2 | 0.1 | 0.03 | 1.3 | 2.2 | 0.1 |
+|  | least squares | $\color{green}{\textbf{0.970}}$ | 2.2 | 0.1 | 0.03 | 1.3 | 2.2 | 0.1 |
 | `level_3_widths` | Open3D minimal OBB | 0.284 | 90.6 | 0.0 | 0.03 | 186.5 | 12.3 | 4.0 |
-| `level_3_widths` | **least squares** | **0.968** | 1.2 | 0.0 | 0.07 | 2.2 | 3.0 | 0.1 |
+|  | least squares | $\color{green}{\textbf{0.968}}$ | 1.2 | 0.0 | 0.07 | 2.2 | 3.0 | 0.1 |
 | `level_3_stacked` | Open3D minimal OBB | 0.898 | 2.0 | 1.7 | 0.15 | 8.2 | 6.5 | 4.6 |
-| `level_3_stacked` | **least squares** | **0.978** | 1.6 | 0.1 | 0.17 | 1.9 | 0.4 | 0.1 |
+|  | least squares | $\color{green}{\textbf{0.978}}$ | 1.6 | 0.1 | 0.17 | 1.9 | 0.4 | 0.1 |
 | `level_4` | Open3D minimal OBB | 0.891 | 3.7 | 0.1 | 0.15 | 4.7 | 10.4 | 3.9 |
-| `level_4` | **least squares** | **0.964** | 1.5 | 0.1 | 0.10 | 0.6 | 4.0 | 0.1 |
+|  | least squares | $\color{green}{\textbf{0.964}}$ | 1.5 | 0.1 | 0.10 | 0.6 | 4.0 | 0.1 |
 | `stress_test3` | Open3D minimal OBB | 0.150 | 139.8 | 0.2 | 0.42 | 135.8 | 60.1 | 52.2 |
-| `stress_test3` | **least squares** | **0.973** | 1.0 | 0.4 | 0.23 | 0.8 | 1.8 | 0.4 |
+|  | least squares | $\color{green}{\textbf{0.973}}$ | 1.0 | 0.4 | 0.23 | 0.8 | 1.8 | 0.4 |
 
 - **Where both find the boxes** (Levels 1, 2, 4, `level_3_stacked`), position and yaw are similar; the difference is in the **dimensions**: the bounding box is 5–12 mm too long and wide and ~4 mm too tall (it encloses the noisy points, see question 5 below), the least-squares box is within 0–4 mm (height within 0.1 mm).
 - **Where one cluster holds several boxes** (Level 3, `stress_test3`), the bounding box covers the whole cluster (errors of 10–28 cm) and the second box is missing; the least-squares split recovers them (errors of 1–3 mm), except `level_3_aligned` (flush boxes of the same size and colour: nothing in the data shows the second box, see below).
@@ -534,6 +534,15 @@ The experiment (`./colour_weight_study.py`, 77 s): `level_4`, true poses, the se
 - **Too little** ($\sigma_c$ = 0.5, or no colour): robust, but the colour no longer helps to place the seam between the flush boxes (0.991–0.993: the two touching boxes lose ~1 %).
 - **0.15–0.5 is a plateau**; 0.15 is the best with clean colours and stays at 0.995 with 30 % wrong colours. So $\sigma_g$ is physical and $\sigma_c$ is tuned, but not sensitive: any value in the plateau works.
 - With a clean start and the count known, colour adds little here (0.991 → 0.998); its job is the seam. When the colours are wrong *before* the segmentation, what fails is the start (the colour groups), not the weighting — see the stress test above.
+
+#### Level 4: very similar colours
+
+The colour split and the colour residual were also tested at the other extreme: not wrong colours, but almost equal ones. We created a new scene based on `level_3_aligned`: two aligned boxes with very similar colours, at a colour difference of $\Delta E_{2000} = 5.51$, close to the range (about 1–5) that the human eye can just tell apart. The program identified and separated the two boxes, with a mean IoU of `0.979` (`level_3_aligned`, same layout and same colour, cannot be solved: `0.334`).
+
+![Scene with two aligned boxes of very similar colours](docs/assets/colour/similar_colors_scene.png)
+![Estimated boxes (green) over the points of the two similar-colour boxes](docs/assets/colour/similar_colors_boxes.png)
+
+*First image: the scene as a camera sees it (two aligned boxes, almost the same orange). Second image: the two boxes found, in green.*
 
 #### Levels 1 & 2: Bounding Box vs. Optimization & Noise Sensitivity
 
@@ -693,7 +702,7 @@ cd .. && git add gw/results_presentation && git commit -m "Presentation results"
 
 The professor's `git stash -u` / `git checkout <commit>` / `git checkout main` / `git stash pop` sequence was also tried on a copy of the repository: the results are there at the commit, unsaved files come back after `stash pop`. Everything shown at the presentation must be in that commit (code included).
 
-**Known weak spots** (if a scene tests them): cameras not in a ring (`random_camera`: registration fails), two boxes of the same colour flush or stacked with the same footprint (cannot be solved, see Level 3), similar colours (untested), a table tilted ~35° or more (registration fails, see "Tilted table" in Part 2).
+**Known weak spots** (if a scene tests them): cameras not in a ring (`random_camera`: registration fails), two boxes of the same colour flush or stacked with the same footprint (cannot be solved, see Level 3), colours closer than $\Delta E_{2000} \approx 5$ (tested down to 5.51, see Level 4), a table tilted ~35° or more (registration fails, see "Tilted table" in Part 2).
 
 ## Getting the professor's updates
 
