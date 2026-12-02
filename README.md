@@ -689,7 +689,10 @@ source ../.venv/bin/activate
 ./run_presentation.py ../../SAVI_26-27_professor/Trabalho1/cenas_dia_apresentacao --boxes <scene>=<N> ...   # 2. number of boxes from his README
 ./show_result.py --scene ../../SAVI_26-27_professor/Trabalho1/cenas_dia_apresentacao/<scene>                 # 3. look at each one (no re-run)
 cd .. && git add gw/results_presentation && git commit -m "Presentation results" && git push           # 4. by minute ~25
+git tag -a apresentacao -m "Last commit before the evaluation" && git push origin apresentacao     # 5. tag it (also before the end)
 ```
+
+The tag `apresentacao` marks the commit we present from, so it is easy to find in the commit list (`git checkout apresentacao` works like `git checkout <id>`). Create and push it together with the results, before the half hour ends. If it has to move to a later commit (still inside the half hour): `git tag -fa apresentacao -m "..." && git push -f origin apresentacao`.
 
 - `run_presentation.py` runs `main.py` on every scene, 2 at a time, saves `result.json`, the trace, the plots and the log of each in `gw/results_presentation/<scene>/`, stops a scene after 8 min so one bad scene cannot use the half hour, and writes `summary.md`. `--skip_done` runs again only what has no result yet.
 - `show_result.py` prints the boxes and opens the 3D view (our boxes over the cloud built with our poses) from the saved files in ~15 s; `--gif fit.gif` also saves the optimization.

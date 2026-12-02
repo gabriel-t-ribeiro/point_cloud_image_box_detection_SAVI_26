@@ -95,9 +95,11 @@ def main():
         f.write(f"\n## run of {time.strftime('%Y-%m-%d %H:%M')}\n\n" + summary)
     print("\n" + summary)
     rel = os.path.relpath(args.out, os.path.dirname(GW))
-    print("Commit and push the results (not the scenes):")
+    print("Commit and push the results (not the scenes), and TAG that commit so it is easy to find at the presentation:")
     print(f"  cd {os.path.dirname(GW)}")
     print(f"  git add {rel} && git commit -m \"Presentation results\" && git push")
+    print("  git tag -a apresentacao -m \"Last commit before the evaluation\" && git push origin apresentacao")
+    print("  (both before the end of the half hour; at the presentation: git checkout apresentacao)")
 
 
 if __name__ == "__main__":
