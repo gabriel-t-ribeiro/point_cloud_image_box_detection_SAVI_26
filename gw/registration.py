@@ -39,7 +39,8 @@ RANSAC_CONFIDENCE = 0.999
 RANSAC_ATTEMPTS = 5           # RANSAC is random: run it a few times, ICP picks the best answer
 
 ICP_VOXEL = 0.01              # ICP uses a lighter version of the FULL cloud (table + background)
-ICP_THRESHOLDS = [0.04, 0.01]  # coarse pass, then fine pass (max correspondence distance)
+ICP_THRESHOLDS = [0.04, 0.02, 0.01]  # coarse, middle, fine pass (max correspondence distance). 3 passes vs
+                                     # [0.04, 0.01]: mean error 3.1 -> 2.3 mm on 11 scenes, ~23 s more (icp_study.py)
 ICP_MAX_ITERATIONS = 100
 ICP_ROBUST_KERNEL = 0.0       # Tukey loss scale (m) in ICP; 0 = plain least squares
 MAX_DEPTH = 0.0               # drop points farther than this from the camera (m); 0 = keep all

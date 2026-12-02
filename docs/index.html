@@ -173,13 +173,13 @@
     </details>
 
     <h3 id="icp-passes">How many ICP passes? 1 vs 2 vs 3</h3>
-    <p>In Parte 08 a coarse ICP before the fine one "improved results a lot"; our registration kept it (4 cm → 1 cm). <code>./icp_study.py</code> measures it: one pair from the same RANSAC start (pictures), and the whole registration of 11 scenes per schedule.</p>
+    <p>In Parte 08 a coarse ICP before the fine one "improved results a lot"; our registration kept it (4 cm → 1 cm); since this study it uses 3 passes (4 → 2 → 1 cm). <code>./icp_study.py</code> measures it: one pair from the same RANSAC start (pictures), and the whole registration of 11 scenes per schedule.</p>
     <figure><img src="assets/registration/icp_passes_pair.png" alt="1 vs 2 vs 3 ICPs on one pair" loading="lazy" /><figcaption>level_1, camera 001 (orange) onto 000 (blue) from the same RANSAC start (51 mm off): 1 ICP 15.4 mm, 2 ICPs (4 → 1 cm) 4.6 mm, 3 ICPs (4 → 2 → 1 cm) 2.1 mm, 4 ICPs (8 → 4 → 2 → 1 cm) 5.2 mm, 2 ICPs (2 → 1 cm) 3.3 mm. Bottom: zoom across the box wall.</figcaption></figure>
     <div class="table-wrap"><table>
       <tr><th>Whole registration, 11 scenes (one run each)</th><th class="num">mean error</th><th>failures</th><th class="num">time</th></tr>
       <tr><td>1 ICP: 1 cm (3 scenes)</td><td class="num bad">—</td><td class="bad">level_4: 41 mm</td><td class="num">—</td></tr>
-      <tr><td>2 ICPs: 4 → 1 cm (ours)</td><td class="num">3.1 mm</td><td>none</td><td class="num">reference</td></tr>
-      <tr><td><strong>3 ICPs: 4 → 2 → 1 cm</strong></td><td class="num best">2.3 mm</td><td class="best">none</td><td class="num">+23 s per scene (~30 %)</td></tr>
+      <tr><td>2 ICPs: 4 → 1 cm (before)</td><td class="num">3.1 mm</td><td>none</td><td class="num">reference</td></tr>
+      <tr><td><strong>3 ICPs: 4 → 2 → 1 cm (now, since 2 Dec)</strong></td><td class="num best">2.3 mm</td><td class="best">none</td><td class="num">+23 s per scene (~30 %)</td></tr>
       <tr><td>2 ICPs: 2 → 1 cm</td><td class="num">best in several scenes</td><td class="bad">2 (17 and 54 mm)</td><td class="num">less</td></tr>
     </table></div>
     <figure><img src="assets/registration/icp_passes_summary.png" alt="ICP passes: error per scene and time" loading="lazy" /><figcaption>Left: mean camera error per scene and schedule (log scale; 4 passes, 8 → 4 → 2 → 1 cm, only measured on level_4 and stress_test3). Right: one registration at a time — each pass costs ~23 s per scene and gains a little accuracy.</figcaption></figure>
@@ -219,7 +219,7 @@
     <p class="lead">Everything after this step happens in the table's frame, so a wrong table breaks the whole run. The scene has many planes — floor, walls, furniture, box tops — and RANSAC (<code>segment_plane</code>) finds up to 12 of them. Which one is the table?</p>
     <p>Our first rule was "the first big horizontal plane hit by camera 000's optical axis" (the floor is behind the table). It failed in two ways: a RANSAC plane slicing box walls and furniture at one height has enough scattered inliers to look big (once a 4.32 × 0.56 m band on level_4), and several boxes of the same height have tops that together look like a table, closer to the camera than the table. Now the floor (≥ 4 m²) is removed with a ±10 cm slab as soon as it is found, every horizontal candidate is refitted (least squares, SVD, on the biggest cluster of its inliers), and, closest to camera 000 first, the table is the first one that passes (<code>choose_table()</code>):</p>
     <ol>
-      <li><strong>It is a table top:</strong> its points cover ≥ <code>MIN_TABLE_FILL</code> = 60 % of its rectangle (2 cm grid) and ≥ 0.25 m². The cameras cannot see the table under a box, so those cells are empty; <code>scipy.ndimage.binary_fill_holes</code> counts as covered every empty region enclosed by covered cells.</li>
+      <li><strong>It is a table top:</strong> its points cover ≥ <code>MIN_TABLE_FILL</code> = 75 % of its rectangle (60 % until 2 Dec: a plane through box tops of stress_test3 reached 61–64 %, real tables 94–98 %) (2 cm grid) and ≥ 0.25 m². The cameras cannot see the table under a box, so those cells are empty; <code>scipy.ndimage.binary_fill_holes</code> counts as covered every empty region enclosed by covered cells.</li>
       <li><strong>It is the bottom of its stack:</strong> it does not <em>lie on</em> another table-shaped plane — its corners, written in that plane's frame ($T_{\text{lower}}^{-1}\,T_{\text{upper}}\,p$), are inside its rectangle (± 2 cm) and 2–60 cm above it.</li>
       <li><strong>It is the whole surface:</strong> no bigger table-shaped plane is at its height (a plane tilted ~5° through a strip of the table is closer to the camera than the full table).</li>
     </ol>
@@ -233,8 +233,8 @@
         <button class="btn" type="button" data-preset="mixed">level_2-like</button>
         <label class="toggle"><input id="fill" type="checkbox" checked /> <code>FILL_HOLES</code></label>
         <label class="toggle"><input id="stack" type="checkbox" checked /> stack rule</label>
-        <label class="toggle"><code>MIN_TABLE_FILL</code> <input id="minfill" type="range" min="30" max="95" step="5" value="60" />
-          <span id="minfill-val" class="mono">60%</span></label>
+        <label class="toggle"><code>MIN_TABLE_FILL</code> <input id="minfill" type="range" min="30" max="95" step="5" value="75" />
+          <span id="minfill-val" class="mono">75%</span></label>
       </div>
       <div class="wgrid">
         <div>
@@ -267,7 +267,7 @@
     <h3>On the real point clouds</h3>
     <p>Our stress scenes put four boxes of the same height on the table, so their tops form one big rectangle. Figures from <code>gw/segmentation_plots.py</code>:</p>
     <figure><img src="assets/segmentation/big_boxes_candidates.png" alt="big_boxes: table plane candidates" /><figcaption>big_boxes (four 40 × 30 × 12 cm boxes): the four tops form a 0.87 × 0.69 m plane, 98 % covered and closer to camera 000 than the table — rejected because it lies on the table. Plane 2 is the table surface found twice.</figcaption></figure>
-    <figure><img src="assets/segmentation/big_boxes_coverage.png" alt="big_boxes: coverage grid" /><figcaption>The chosen table's coverage grid: 58 % without filling (it would fail the 60 % test), 99 % with the box footprints filled (blue).</figcaption></figure>
+    <figure><img src="assets/segmentation/big_boxes_coverage.png" alt="big_boxes: coverage grid" /><figcaption>The chosen table's coverage grid: 58 % without filling (it would fail the 75 % test), 99 % with the box footprints filled (blue).</figcaption></figure>
     <details><summary>A harder case: big_boxes_edge</summary>
     <figure><img src="assets/segmentation/big_boxes_edge_candidates.png" alt="big_boxes_edge: table plane candidates" /><figcaption>Boxes 2 cm from the table edges: two small planes rejected by area, and a plane tilted through the box tops and the table rejected by the stack rule.</figcaption></figure>
     </details>

@@ -186,7 +186,7 @@ Without anything else the error would keep growing to the last camera, which wou
 
 #### How many ICP passes, and with which tolerance? (1 vs 2 vs 3 ICPs)
 
-In Parte 08 (exercise 3) running ICP twice — a coarse pass, then a fine one starting where the first ended — "improved results a lot", and our registration kept it: `ICP_THRESHOLDS = [0.04, 0.01]` (max correspondence distance of each pass). Why it helps: RANSAC works on 5 cm voxels, so its start can be several cm off; a pass with a small tolerance only "sees" correspondences closer than its tolerance and can stall, while a wide one pulls the cloud in but is also attracted by wrong pairs; going from wide to narrow gets both. `./icp_study.py` measures it.
+In Parte 08 (exercise 3) running ICP twice — a coarse pass, then a fine one starting where the first ended — "improved results a lot", and our registration kept it: `ICP_THRESHOLDS = [0.04, 0.01]` (max correspondence distance of each pass) — until this study: **since 2 Dec we use 3 passes, `[0.04, 0.02, 0.01]`**. Why it helps: RANSAC works on 5 cm voxels, so its start can be several cm off; a pass with a small tolerance only "sees" correspondences closer than its tolerance and can stall, while a wide one pulls the cloud in but is also attracted by wrong pairs; going from wide to narrow gets both. `./icp_study.py` measures it.
 
 **One pair, the same RANSAC start** (`./icp_study.py pair --scene scenes/level_1`, camera 001 onto 000, ~10 s):
 
@@ -194,7 +194,7 @@ In Parte 08 (exercise 3) running ICP twice — a coarse pass, then a fine one st
 |---|---:|---:|---:|
 | RANSAC start (no ICP) | 51.4 mm / 3.07° | 0.156 | — |
 | 1 ICP: 1 cm | 15.4 mm / 0.88° | 0.240 | 2.4 s |
-| 2 ICPs: 4 cm → 1 cm (ours) | 4.6 mm / 0.34° | 0.245 | 2.3 s |
+| 2 ICPs: 4 cm → 1 cm (before) | 4.6 mm / 0.34° | 0.245 | 2.3 s |
 | 3 ICPs: 4 cm → 2 cm → 1 cm | **2.1 mm / 0.19°** | 0.247 | 3.6 s |
 | 4 ICPs: 8 cm → 4 cm → 2 cm → 1 cm | 5.2 mm / 0.32° | 0.246 | 3.3 s |
 | 2 ICPs: 2 cm → 1 cm | 3.3 mm / 0.26° | 0.247 | 2.5 s |
@@ -205,7 +205,7 @@ In Parte 08 (exercise 3) running ICP twice — a coarse pass, then a fine one st
 
 **Whole scenes** (`./icp_study.py scene --scene ...`: the full registration, chain + ring + 3 refinement passes, once per schedule; mean / worst camera error in mm, one run each; 3–4 scenes ran at the same time, so their times are not used; see the timing below):
 
-| Scene | 1 ICP: 1 cm | 2 ICPs: 4 → 1 cm (ours) | **3 ICPs: 4 → 2 → 1 cm** | 2 ICPs: 2 → 1 cm |
+| Scene | 1 ICP: 1 cm | 2 ICPs: 4 → 1 cm (before) | **3 ICPs: 4 → 2 → 1 cm (now)** | 2 ICPs: 2 → 1 cm |
 |---|---:|---:|---:|---:|
 | `level_1` | 4.4 / 11.5 | 2.9 / 7.8 | 2.4 / 6.3 | 2.0 / 3.4 |
 | `level_2` | | 3.0 / 6.5 | **0.9 / 1.6** | 1.1 / 1.9 |
@@ -241,11 +241,13 @@ A fourth pass (8 cm first) improved these two scenes a little more, for another 
 
 | ICP schedule | time | 3D IoU |
 |---|---:|---:|
-| 2 ICPs: 4 → 1 cm (ours) | 102 s | 0.974 |
-| 3 ICPs: 4 → 2 → 1 cm | 116 s | 0.981 |
+| 2 ICPs: 4 → 1 cm (before) | 102 s | 0.974 |
+| **3 ICPs: 4 → 2 → 1 cm (now)** | 116 s | 0.981 |
 | 4 ICPs: 8 → 4 → 2 → 1 cm | 134 s | 0.373 |
 
-All well under 5 min. The 0.373 is **not** the ICP: that run registered best of the three (1.3 mm mean), but the table detection picked the plane through the box tops (0.94 × 0.50 m, 64 % covered) instead of the table — the same weak spot as in "Tilted table" (it happens in ~1 of 8 runs on `stress_test3`; real tables are 94–98 % covered, that plane 61–64 %, against the `MIN_TABLE_FILL = 60 %` threshold).
+All well under 5 min. The 0.373 is **not** the ICP: that run registered best of the three (1.3 mm mean), but the table detection picked the plane through the box tops (0.94 × 0.50 m, 64 % covered) instead of the table — the same weak spot as in "Tilted table" (it happens in ~1 of 8 runs on `stress_test3`; real tables are 94–98 % covered, that plane 61–64 %, against the `MIN_TABLE_FILL = 60 %` threshold of the time). **Fixed on 2 Dec:** `MIN_TABLE_FILL = 75 %`, which leaves a wide margin on both sides.
+
+**Adopted on 2 Dec:** `ICP_THRESHOLDS = [0.04, 0.02, 0.01]` (3 passes) in `registration.py`.
 
 **On the tilted table it does not help** (`./icp_study.py pair --scene <30° tilted scene>`): there the RANSAC start itself is wrong — 737 mm / 33° off — and every schedule ends 0.5–0.7 m off: the ICP slides camera 001's table along camera 000's (one plane fixes only 3 of the 6 degrees of freedom, as in the background question above). Out of 20 RANSAC runs between these two cameras, **0** gave a start within 6 cm / 5° of the truth (on the 30° scene that works: 2 of 20, most others within 7–15 cm, which the coarse pass can pull in).
 
@@ -290,8 +292,8 @@ Comparing in camera $i$'s raw colour space avoids the trivial scale-shrink bias 
 
 #### Table plane detection
 
-The table is the first horizontal plane, closest to camera 000 first, that (after the SVD refit) covers ≥ 60 % of its
-rectangle on a 2 cm grid (`MIN_TABLE_FILL`, with the box footprints filled by `scipy.ndimage.binary_fill_holes`),
+The table is the first horizontal plane, closest to camera 000 first, that (after the SVD refit) covers ≥ 75 % of its
+rectangle on a 2 cm grid (`MIN_TABLE_FILL`, 60 % until 2 Dec, with the box footprints filled by `scipy.ndimage.binary_fill_holes`),
 has ≥ 0.25 m², and does not lie on another table-shaped plane (stack rule: box tops are 2–60 cm above the table and
 inside its rectangle). The floor (≥ 4 m²) is removed with a ±10 cm slab, and RANSAC looks for up to 12 planes.
 

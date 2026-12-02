@@ -48,7 +48,8 @@ MAX_PLANES = 12               # how many planes to try before giving up (walls, 
                               # with 8 the table was sometimes the 9th plane found)
 MAX_TILT_DEG = 45             # max angle between a plane normal and "up" to call it horizontal
 MIN_TABLE_AREA = 0.25         # m^2; smaller horizontal planes (e.g. box tops) are not the table
-MIN_TABLE_FILL = 0.6          # after the refit, plane points must cover >= this fraction of the table rectangle
+MIN_TABLE_FILL = 0.75         # after the refit, plane points must cover >= this fraction of the table rectangle
+                              # (real tables 94-98 %; a plane through box tops of stress_test3 61-64 %: was 0.6)
 COVERAGE_CELL = 0.02          # grid cell (m) used to measure how much of the rectangle is covered
 FILL_HOLES = True             # count holes enclosed by the table (box footprints) as covered (False: big boxes
                               # covering half the table made the real table fail MIN_TABLE_FILL)
