@@ -1,0 +1,58 @@
+  001: RANSAC fitness 0.420 (2 different answers, best from 000) | ICP fitness 0.262 rmse 6.4 mm
+  002: RANSAC fitness 0.478 (2 different answers, best from 001) | ICP fitness 0.352 rmse 6.3 mm
+  003: RANSAC fitness 0.381 (2 different answers, best from 002) | ICP fitness 0.387 rmse 6.1 mm
+  004: RANSAC fitness 0.519 (2 different answers, best from 003) | ICP fitness 0.365 rmse 6.0 mm
+  005: RANSAC fitness 0.378 (3 different answers, best from 004) | ICP fitness 0.395 rmse 5.6 mm
+  006: RANSAC fitness 0.446 (2 different answers, best from 005) | ICP fitness 0.456 rmse 5.6 mm
+  007: RANSAC fitness 0.356 (6 different answers, best from 006) | ICP fitness 0.579 rmse 5.9 mm
+  refinement pass 1 done
+  refinement pass 2 done
+  refinement pass 3 done
+Part 1 - registration    |████████████████████████████████████████| 34/34 [100%] in 1:40.1 (0.34/s) 
+
+  Photometric correction (each image vs image 000: c_i = s * c_000 + b)
+  image |     s |      b
+    000 | 1.000 | +0.000
+    001 | 0.999 | +0.000
+    002 | 0.998 | +0.001
+    003 | 0.996 | +0.002
+    004 | 0.995 | +0.004
+    005 | 0.995 | +0.004
+    006 | 0.996 | +0.003
+    007 | 0.994 | +0.005
+  aggregated cloud: 2110458 points (100 s)
+  plane at 1.37 m from camera 0 (1.22 x 0.35 m) too small for a table: 0.14 m^2 covered (< 0.25 m^2)
+  table plane: 4 candidates, chosen the plane at 1.41 m from camera 0 (1.25 x 0.85 m), 95% covered
+  cluster of 131833 points split by colour into 3 (3.1% of its points with no clear colour)
+  table 1.25 x 0.85 m, 132692 points above it, 3 objects: [53636, 37965, 36181] points
+Part 2 - segmentation    |████████████████████████████████████████| 1/1 [100%] in 3.2s (0.31/s) 
+Part 3 - boxes           |████████████████████████████████████████| 9 it in 1.4s (6.46 it/s) 
+  saved /private/tmp/claude-501/-Users-gabrielribeiro-Documents-GitHub-SAVI-1st-project/515ade58-c505-48f4-90bc-b4466b3bd356/scratchpad/tilt20/out/optimization_cost.png
+  saved /private/tmp/claude-501/-Users-gabrielribeiro-Documents-GitHub-SAVI-1st-project/515ade58-c505-48f4-90bc-b4466b3bd356/scratchpad/tilt20/out/optimization_params.png
+
+Part 3 - boxes (bounding box: planes)
+  Box(x=-0.161, y=0.001, z=0.000, yaw=-0.1 deg, 0.286 x 0.221 x 0.150)
+  Box(x=-0.035, y=0.195, z=0.000, yaw=-0.1 deg, 0.198 x 0.153 x 0.150)
+  Box(x=0.092, y=0.001, z=0.000, yaw=-0.0 deg, 0.163 x 0.221 x 0.150)
+
+  Bounding box errors (planes)
+  box | IoU   | pos (mm) | z (mm) | yaw (deg) | length (mm) | width (mm) | height (mm)
+    1 | 0.947 |      5.7 |   -0.0 |     -0.08 |       -14.3 |       +1.0 |        +0.0
+    2 | 0.900 |      7.9 |   -0.1 |     -0.03 |       -16.6 |       +0.9 |        +0.0
+    3 | 0.944 |      3.4 |   -0.1 |     -0.08 |        -2.0 |       -7.3 |        +0.1
+  mean IoU: 0.930
+
+Part 3 - boxes (optimization, geometry + colour)
+  Box(x=-0.154, y=0.001, z=0.000, yaw=-0.1 deg, 0.300 x 0.221 x 0.150)
+  Box(x=-0.035, y=0.191, z=0.000, yaw=-0.0 deg, 0.198 x 0.160 x 0.150)
+  Box(x=0.085, y=0.001, z=0.000, yaw=-0.1 deg, 0.178 x 0.221 x 0.150)
+
+  Optimization errors (geometry + colour)
+  box | IoU   | pos (mm) | z (mm) | yaw (deg) | length (mm) | width (mm) | height (mm)
+    1 | 0.983 |      1.7 |   -0.0 |     -0.09 |        +0.2 |       +0.9 |        +0.1
+    2 | 0.978 |      1.2 |   -0.1 |     -0.07 |        -2.3 |       +1.0 |        +0.1
+    3 | 0.986 |      0.9 |   -0.1 |     -0.04 |        -1.9 |       -0.1 |        +0.1
+  mean IoU: 0.983
+
+Wrote /private/tmp/claude-501/-Users-gabrielribeiro-Documents-GitHub-SAVI-1st-project/515ade58-c505-48f4-90bc-b4466b3bd356/scratchpad/tilt20/out/result.json (105 s in total)
+Wrote /private/tmp/claude-501/-Users-gabrielribeiro-Documents-GitHub-SAVI-1st-project/515ade58-c505-48f4-90bc-b4466b3bd356/scratchpad/tilt20/out/optimization_trace.json

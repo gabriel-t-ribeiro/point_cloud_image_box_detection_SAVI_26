@@ -629,6 +629,20 @@
       <figure><img src="assets/presentation/cena_5.gif" alt="cena_5" loading="lazy" /><figcaption>cena_5: Level 4, flush pair, 40 mm box</figcaption></figure>
       <figure><img src="assets/presentation/tilt_15.gif" alt="table tilted 15 degrees" loading="lazy" /><figcaption>Our scene, table tilted 15°: IoU 0.985 (green = ours, red = true)</figcaption></figure>
     </div>
+    <h3 id="tilted-15-20">Tilted tables, 15° and 20° (with ground truth)</h3>
+    <div class="table-wrap"><table>
+      <tr><th class="num">tilt</th><th class="num">registration</th><th>table found</th><th class="num">IoU, least squares</th><th class="num">IoU, bounding box</th></tr>
+      <tr><td class="num">15°</td><td class="num">1.7 mm</td><td>1.23 × 0.85 m, 98 %</td><td class="num best">0.985</td><td class="num">0.937</td></tr>
+      <tr><td class="num">20°</td><td class="num">2.0 mm</td><td>1.25 × 0.85 m, 95 %</td><td class="num best">0.983</td><td class="num">0.930</td></tr>
+    </table></div>
+    <figure><img src="assets/presentation/tilt_15_room.jpg" alt="15 degree tilted table, 3D view" loading="lazy" /><figcaption>15°: the room in the 3D view of show_result.py.</figcaption></figure>
+    <div class="figs">
+      <figure><img src="assets/presentation/tilt_15_front.png" alt="15 degrees from above" loading="lazy" /><figcaption>15°, from above</figcaption></figure>
+      <figure><img src="assets/presentation/tilt_15_side.png" alt="15 degrees from the side" loading="lazy" /><figcaption>15°, from the side</figcaption></figure>
+      <figure><img src="assets/presentation/tilt_20_front.png" alt="20 degrees from above" loading="lazy" /><figcaption>20°, from above</figcaption></figure>
+      <figure><img src="assets/presentation/tilt_20_side.png" alt="20 degrees from the side" loading="lazy" /><figcaption>20°, from the side</figcaption></figure>
+    </div>
+    <p class="note">Ours in green, the truth in red (almost hidden under the green: they coincide). Every box within 2.3 mm in size and 1.7 mm in position at 20°; all at z = 0 on the tilted table. Rendered with <code>./render_scene.py</code>.</p>
     <p class="note">cena_1: turning off the ring closure and the refinement passes did not help, so the failure is in the first neighbour matches (7 handheld views, not enough overlap); the fix would be matching every camera against all the others. Table tilted 15° (our scene): registration 1.7 mm, all boxes within 2 mm in size, z = 0 on the tilted table.</p>
 
     <!-- ================================================================ run -->

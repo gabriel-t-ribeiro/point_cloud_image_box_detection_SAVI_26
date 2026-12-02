@@ -26,6 +26,7 @@ gw/                  our code
     icp_study.py             Part 1: 1 vs 2 vs 3 ICP passes and their tolerances (one pair with pictures, whole scenes)
     icp_passes_plot.py       Part 1 figure: error per scene and time vs number of ICP passes
     coverage_trap_plot.py    Part 2 figure: why MIN_TABLE_FILL rejects the plane through the box tops
+    render_scene.py          screenshots of a saved result (room, our boxes green, true boxes red), off-screen
     photometry.py            Extra  – gain/bias exposure correction across cameras
     segmentation.py          Part 2 – table plane, table frame, objects & chromaticity split
     contact_plot.py          side view of a stack fitted without / with the contact residual (Pages figure)
@@ -841,17 +842,41 @@ The professor's 5 scenes (`Trabalho1/cenas_dia_apresentacao`, no ground truth), 
 
 **`cena_1` (why it failed).** Our registration chains each camera to the previous one and assumes overlapping neighbours around a ring. Turning off the ring closure, the refinement passes, or both did not help (still ~2.15 × 1.30 m table, 13 objects), so the error is in the first neighbour matches: with 7 handheld views on an irregular path, consecutive views do not overlap enough for FPFH + RANSAC. The fix (not done): match each camera against all the others and keep the best-supported pairs (a pose graph), instead of only its neighbour. The professor's question for this scene — some box faces are never seen: the bounding box stops at the last points, so it is short on the unseen side; our fit's face-support term only penalises *visible* faces, so on the unseen side the size regularisation decides.
 
-**A table tilted 15°** (our scene, the professor's new simulator, `gw/configs/tilt_15.json`, `level_4` layout; results in `gw/results_extra/tilt_15/`): registration 1.7 mm, table found 98 % covered, **IoU 0.985** (bounding box 0.937), 2.5 min.
+**Tilted tables, 15° and 20°, with ground truth** (our scenes, made with the professor's new simulator: `level_4` layout tilted about x, configs `gw/configs/tilt_15.json` and `tilt_20.json`; results in `gw/results_extra/tilt_15/` and `tilt_20/`). Both run end to end with `main.py`, scored with `./evaluate.py`:
 
-| Box | Ours: centre (mm) · size (mm) | True: centre (mm) · size (mm) |
-|---|---|---|
-| 1 | (−149.5, −3.4) · 301 × 222 × 150 | (−150, 0) · 300 × 220 × 150 |
-| 2 | (90.8, −6.7) · 180 × 222 × 150 | (90, 0) · 180 × 220 × 150 |
-| 3 | (−26.9, 185.8) · 200 × 160 × 150 | (−30, 190) · 200 × 160 × 150 |
+| Tilt | Registration (mean) | Table found | 3D IoU, least squares | 3D IoU, bounding box | Time |
+|---:|---:|---|---:|---:|---:|
+| 15° | 1.7 mm | 1.23 × 0.85 m, 98 % covered | **0.985** | 0.937 | 2.5 min |
+| 20° | 2.0 mm | 1.25 × 0.85 m, 95 % covered | **0.983** | 0.930 | 1.8 min |
 
-![15° tilted table](docs/assets/presentation/tilt_15.gif)
+Per box, ours vs the truth (centre and length × width × height in mm, in the table's frame):
 
-*Green = our boxes, red = true boxes. Everything is measured in the table's own frame (z = the measured normal of the tilted table), so the tilt does not show in the boxes: all at z = 0, sizes within 2 mm; the common −0.8° yaw is our table frame turned 0.8° relative to the simulator's. The configs of the tilted scenes are in `gw/configs/` (`tilt_15.json`, `tilt_x30.json`, `tilt_y30.json`).*
+| Tilt | Box | Ours | True | IoU | Errors |
+|---:|---|---|---|---:|---|
+| 15° | 1 | (−149.5, −3.4) · 301 × 222 × 150 | (−150, 0) · 300 × 220 × 150 | | size ≤ 2 mm |
+| 15° | 2 | (90.8, −6.7) · 180 × 222 × 150 | (90, 0) · 180 × 220 × 150 | | size ≤ 2 mm |
+| 15° | 3 | (−26.9, 185.8) · 200 × 160 × 150 | (−30, 190) · 200 × 160 × 150 | | size 0 mm |
+| 20° | 1 | (−154.1, 0.9) · 300 × 221 × 150 | (−150, 0) · 300 × 220 × 150 | 0.983 | position 1.7 mm, length +0.2, width +0.9, height +0.1 mm |
+| 20° | 2 | (−34.8, 191.2) · 198 × 160 × 150 | (−30, 190) · 200 × 160 × 150 | 0.986 | position 0.9 mm, length −1.9 mm |
+| 20° | 3 | (85.1, 0.7) · 178 × 221 × 150 | (90, 0) · 180 × 220 × 150 | 0.978 | position 1.2 mm, length −2.3, width +1.0 mm |
+
+(For 20° the position errors are from `evaluate.py`, which compares in the true table frame; the centres listed come from our own table frame, whose origin and axes differ by a few mm and < 1°, which is why they look further apart than the errors.)
+
+![The 15° tilted table, 3D view of show_result.py](docs/assets/presentation/tilt_15_room.jpg)
+
+*15°: the room in the 3D view of `./show_result.py` — the table tilted, the three boxes (blue, green, red) on it.*
+
+| 15°, from above | 15°, from the side |
+|---|---|
+| ![15° from above](docs/assets/presentation/tilt_15_front.png) | ![15° from the side](docs/assets/presentation/tilt_15_side.png) |
+| **20°, from above** | **20°, from the side** |
+| ![20° from above](docs/assets/presentation/tilt_20_front.png) | ![20° from the side](docs/assets/presentation/tilt_20_side.png) |
+
+*Our boxes in green, the true boxes in red (almost entirely hidden under the green ones: they coincide). The side views look along the tilt axis, so the slope of the table is visible; the boxes sit flush on it. Rendered with `./render_scene.py --scene <scene> --result <result.json> --view front|side --output <png>`.*
+
+![15° tilted table, the fit](docs/assets/presentation/tilt_15.gif)
+
+*The 15° fit replayed (green = fit, red = true). Everything is measured in the table's own frame (z = the measured normal of the tilted table), so the tilt does not show in the boxes: all at z = 0, sizes within 2.3 mm. The configs of the tilted scenes are in `gw/configs/` (`tilt_15.json`, `tilt_20.json`, `tilt_x30.json`, `tilt_y30.json`).*
 
 ## Getting the professor's updates
 
