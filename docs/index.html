@@ -111,12 +111,14 @@
       <h1>SAVIBoxes — boxes on a table from 8 RGB-D point clouds</h1>
       <p class="subtitle">SAVI 2026/27, Trabalho 1. What <code>gw/main.py</code> does, in the order it does it, with the numbers we measured on the simulator scenes. Two steps have an interactive view.</p>
       <div class="kpis">
-        <div class="kpi"><div class="v">2.7–4.4 mm</div><div class="l">camera pose error (mean, 5 scenes)</div></div>
+        <div class="kpi"><div class="v">0.9–3.3 mm</div><div class="l">camera pose error (mean, 11 scenes, 3 ICP passes)</div></div>
         <div class="kpi"><div class="v">36/36 + 24/24</div><div class="l">right table plane (assignment + stress scenes, 6 seeds each)</div></div>
         <div class="kpi"><div class="v">0.97–0.98</div><div class="l">3D IoU of the boxes, levels 1–4 (level_4: 0.966)</div></div>
         <div class="kpi"><div class="v">0.63</div><div class="l">level_3_aligned: two identical flush boxes, the seam cannot be seen</div></div>
       </div>
     </header>
+
+    <p class="note">Results were measured with the code of the day they were written. On 2 Dec two defaults changed after the studies on this page: 3 ICP passes (4 → 2 → 1 cm, registration error 3.1 → 2.3 mm on 11 scenes) and <code>MIN_TABLE_FILL</code> = 75 % (was 60 %). Box results change little (stress_test3 0.974 → 0.982, level_4 0.957 end to end).</p>
 
     <nav>
       <a href="#part1">1 · Align the cameras</a>
@@ -143,16 +145,16 @@
     <p>Every cloud is in the frame of the camera that took it. For each camera $i$ we look for $T_{0,i}$ (camera $i$ → camera 000):</p>
     <ol>
       <li><strong>Initial estimate:</strong> FPFH features + RANSAC against the neighbour $i-1$ (they overlap the most), chained: $T_{0,i} = T_{0,i-1}\,T_{i-1,i}$. RANSAC runs 5 times and every different answer is a candidate. The last camera is also matched against camera 000, where the ring of cameras closes.</li>
-      <li><strong>Refinement:</strong> point-to-plane ICP, coarse (4 cm) then fine (1 cm), against all the clouds already aligned; the candidate with the best fitness wins.</li>
+      <li><strong>Refinement:</strong> point-to-plane ICP, coarse (4 cm), middle (2 cm) then fine (1 cm) — 3 passes since 2 Dec, see below — against all the clouds already aligned; the candidate with the best fitness wins.</li>
       <li><strong>3 refinement passes:</strong> every camera, camera 000 included, is aligned again against all the others, then every pose is re-expressed in the new camera-000 frame: $T_i \leftarrow T_0^{-1} T_i$.</li>
     </ol>
     <div class="table-wrap"><table>
-      <tr><th>Scene</th><th>Before the last two fixes</th><th>Now (mean over the cameras)</th></tr>
-      <tr><td>level_1</td><td>5.9 mm / 0.26°</td><td class="best">3.1 mm / 0.10°</td></tr>
-      <tr><td>level_2</td><td>7.1 mm / 0.40°</td><td class="best">3.0 mm / 0.16°</td></tr>
-      <tr><td>level_3_heights</td><td class="bad">100 mm (camera 007 lost)</td><td class="best">3.6 mm / 0.13°</td></tr>
-      <tr><td>level_3_stacked</td><td class="bad">120 mm (camera 007 lost)</td><td class="best">4.4 mm / 0.19°</td></tr>
-      <tr><td>level_4</td><td>8.3 mm / 0.36°</td><td class="best">2.7 mm / 0.08°</td></tr>
+      <tr><th>Scene</th><th>Before the last two fixes</th><th>With them, 2 ICP passes (Nov)</th><th class="num">3 ICP passes (now, 2 Dec)</th></tr>
+      <tr><td>level_1</td><td>5.9 mm / 0.26°</td><td>3.1 mm / 0.10°</td><td class="num best">2.4 mm</td></tr>
+      <tr><td>level_2</td><td>7.1 mm / 0.40°</td><td>3.0 mm / 0.16°</td><td class="num best">0.9 mm</td></tr>
+      <tr><td>level_3_heights</td><td class="bad">100 mm (camera 007 lost)</td><td>3.6 mm / 0.13°</td><td class="num best">3.3 mm</td></tr>
+      <tr><td>level_3_stacked</td><td class="bad">120 mm (camera 007 lost)</td><td>4.4 mm / 0.19°</td><td class="num best">2.3 mm</td></tr>
+      <tr><td>level_4</td><td>8.3 mm / 0.36°</td><td>2.7 mm / 0.08°</td><td class="num best">3.0 mm</td></tr>
     </table></div>
     <p class="note">The fixes: in two scenes RANSAC 007 → 006 only gave ~1 m slides while 007 → 000 was right every time (hence the ring closure); and with camera 000 never refined, cameras 1–7 agreed with each other but the whole group stayed ~0.4° rotated with respect to 000.</p>
     <h3>Every camera, and the overlay</h3>
@@ -174,7 +176,7 @@
 
     <h3 id="icp-passes">How many ICP passes? 1 vs 2 vs 3</h3>
     <p>In Parte 08 a coarse ICP before the fine one "improved results a lot"; our registration kept it (4 cm → 1 cm); since this study it uses 3 passes (4 → 2 → 1 cm). <code>./icp_study.py</code> measures it: one pair from the same RANSAC start (pictures), and the whole registration of 11 scenes per schedule.</p>
-    <figure><img src="assets/registration/icp_passes_pair.png" alt="1 vs 2 vs 3 ICPs on one pair" loading="lazy" /><figcaption>level_1, camera 001 (orange) onto 000 (blue) from the same RANSAC start (51 mm off): 1 ICP 15.4 mm, 2 ICPs (4 → 1 cm) 4.6 mm, 3 ICPs (4 → 2 → 1 cm) 2.1 mm, 4 ICPs (8 → 4 → 2 → 1 cm) 5.2 mm, 2 ICPs (2 → 1 cm) 3.3 mm. Bottom: zoom across the box wall.</figcaption></figure>
+    <figure><img src="assets/registration/icp_passes_pair.png" alt="1 vs 2 vs 3 ICPs on one pair" loading="lazy" /><figcaption>level_1, camera 001 (orange) onto 000 (blue) from the same RANSAC start (96 mm off): 1 ICP 22.2 mm, 2 ICPs (4 → 1 cm) 2.2 mm, 3 ICPs (4 → 2 → 1 cm) 2.1 mm, 4 ICPs (8 → 4 → 2 → 1 cm) 5.2 mm, 2 ICPs (2 → 1 cm) 4.5 mm. Under each slice, a zoom across the box wall. (RANSAC is not reproducible: another run started 51 mm off, same ranking.)</figcaption></figure>
     <div class="table-wrap"><table>
       <tr><th>Whole registration, 11 scenes (one run each)</th><th class="num">mean error</th><th>failures</th><th class="num">time</th></tr>
       <tr><td>1 ICP: 1 cm (3 scenes)</td><td class="num bad">—</td><td class="bad">level_4: 41 mm</td><td class="num">—</td></tr>
@@ -499,7 +501,7 @@
     </details>
 
     <details><summary>Tested, not kept: weighting each point by its depth noise</summary>
-    <p>The simulator's depth noise grows with depth, $\sigma = \texttt{depth\_std}\cdot z^2$, so we tried dividing each point's distance residual by its $\sigma$ (relative to the median depth). stress_test3 with the true poses: 0.994 → 0.992 IoU, 25.7 → 16.0 s; on the other 9 scenes the IoU changed by at most 0.001. No gain in accuracy: the 2 mm voxels over 8 cameras already average the random noise, and what is left is mostly camera misalignment, a systematic offset the weights do not describe. Only faster, not worth the small IoU loss.</p>
+    <p>The simulator's depth noise grows with depth, $\sigma = \sigma_d\, z^2$ ($\sigma_d$ = <code>depth_std</code>), so we tried dividing each point's distance residual by its $\sigma$ (relative to the median depth). stress_test3 with the true poses: 0.994 → 0.992 IoU, 25.7 → 16.0 s; on the other 9 scenes the IoU changed by at most 0.001. No gain in accuracy: the 2 mm voxels over 8 cameras already average the random noise, and what is left is mostly camera misalignment, a systematic offset the weights do not describe. Only faster, not worth the small IoU loss.</p>
     </details>
     <details open><summary>Level 4 with wrong colours: colour in the objective vs splitting by colour first</summary>
     <p>How much does each approach rely on the colours being right? Before the segmentation we give a fraction of the points above the table — 0 %, 10 %, 20 % or 30 % — the colour of <em>another</em> box (a stress test, harsher than the simulator's colour noise), then run the whole pipeline and measure the 3D IoU. Green = best in its column.</p>
@@ -558,7 +560,7 @@
     <!-- ================================================================ extra: depth scale -->
     <h2 id="depth-scale">Extra: new simulator effects — depth scale error and depth quantization</h2>
     <h3>Effect 1: per-camera depth scale error</h3>
-    <p>A real RGB-D camera measures depth with a small calibration error that differs from unit to unit (0.5–2 %). The simulator's noise is random per pixel, but every camera has the right scale on average. We added the effect to the simulator (our fork of <code>SAVI_26-27</code>): each image is a different camera with $z_{measured} = k_i\,z_{true}$, $k_i \sim \mathcal N(1, \texttt{depth\_scale\_std})$, before the usual noise. Scaling $z$ stretches the whole cloud along the camera's rays: 6 mm at 1.2 m for $k_i = 1.005$. The $k_i$ go to <code>ground_truth.json</code>; off by default (then the scenes are byte-identical to the original simulator). <code>./savi_box_simulator.py --batch &lt;config&gt; --depth_scale_std 0.01</code>.</p>
+    <p>A real RGB-D camera measures depth with a small calibration error that differs from unit to unit (0.5–2 %). The simulator's noise is random per pixel, but every camera has the right scale on average. We added the effect to the simulator (our fork of <code>SAVI_26-27</code>): each image is a different camera with $z_{measured} = k_i\,z_{true}$, $k_i \sim \mathcal N(1, \sigma_k^2)$ ($\sigma_k$ = <code>depth_scale_std</code>), before the usual noise. Scaling $z$ stretches the whole cloud along the camera's rays: 6 mm at 1.2 m for $k_i = 1.005$. The $k_i$ go to <code>ground_truth.json</code>; off by default (then the scenes are byte-identical to the original simulator). <code>./savi_box_simulator.py --batch &lt;config&gt; --depth_scale_std 0.01</code>.</p>
     <figure><img src="assets/depth_scale/depth_scale_explained.png" alt="What a depth scale error does to a cloud" loading="lazy" /><figcaption>Left: every point slides along its own ray — the whole cloud is scaled by $k$ around the camera, so the table sinks but stays flat and each camera's table ends up at its own height. Middle: the real shift, $(k-1)\cdot$distance: 6 mm at 1.2 m for $k = 1.005$. Right: two cameras with different $k$ see the box at two sizes; no rigid motion makes the copies coincide. $k$ exaggerated to 1.08 in the drawings. Made with <code>./depth_scale_plot.py</code>.</figcaption></figure>
     <div class="table-wrap"><table>
       <tr><th>Scene</th><th class="num">depth scale std</th><th class="num">registration mean / worst</th><th class="num">3D IoU</th><th class="num">L / W error</th><th class="num">H error</th></tr>

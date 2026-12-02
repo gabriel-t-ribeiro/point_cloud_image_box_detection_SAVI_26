@@ -84,30 +84,34 @@ def pair(args):
         t_sl = slice_(p_t)
         wall = t_sl[(t_sl[:, 2] > 0.03) & (t_sl[:, 2] < 0.12)]
         x_wall = np.median(wall[:, 0]) if len(wall) else box[0, 3]
-        fig, axes = plt.subplots(2, len(rows), figsize=(3.8 * len(rows), 7.4), gridspec_kw={"height_ratios": [1, 1.6]})
-        for col, (name, T, _) in enumerate(rows):
+        per_row = 3                                  # variants per row: each gets its slice (top) and wall zoom (below)
+        n_rows = -(-len(rows) // per_row)
+        fig, axes = plt.subplots(2 * n_rows, per_row, figsize=(5.6 * per_row, 6.6 * n_rows), squeeze=False,
+                                 gridspec_kw={"height_ratios": [1, 1.7] * n_rows})
+        for k, (name, T, _) in enumerate(rows):
             Ts = Tw @ T
             s_sl = slice_(np.asarray(src.points) @ Ts[:3, :3].T + Ts[:3, 3])
             t_err, r_err = evaluation.compute_registration_error(T, T_true)
-            ax, zoom = axes[0, col], axes[1, col]
+            ax, zoom = axes[2 * (k // per_row), k % per_row], axes[2 * (k // per_row) + 1, k % per_row]
             for p, colour in ((t_sl, "tab:blue"), (s_sl, "tab:orange")):
-                ax.scatter(p[:, 0], p[:, 2], s=2, c=colour, alpha=0.6, rasterized=True)
-                zoom.scatter((p[:, 0] - x_wall) * 1000, p[:, 2] * 1000, s=5, c=colour, alpha=0.6, rasterized=True)
+                ax.scatter(p[:, 0], p[:, 2], s=3, c=colour, alpha=0.6, rasterized=True)
+                zoom.scatter((p[:, 0] - x_wall) * 1000, p[:, 2] * 1000, s=9, c=colour, alpha=0.6, rasterized=True)
             ax.axvspan(x_wall - 0.02, x_wall + 0.02, color="0.85", zorder=0)
-            ax.set(title=f"{name}\nerror {t_err:.1f} mm / {r_err:.2f}°", xlabel="x, table frame (m)", aspect="equal")
-            ax.title.set_fontsize(9)
+            ax.set(title=f"{name}\nerror {t_err:.1f} mm / {r_err:.2f}°", xlabel="x, table frame (m)", ylabel="height (m)",
+                   aspect="equal")
+            ax.title.set_fontsize(11)
             zoom.set(xlim=(-20, 20), ylim=(-10, 170), xlabel="mm, across the box wall (grey band above)",
-                     title="zoom on the wall")
-            zoom.title.set_fontsize(9)
+                     ylabel="height (mm)", title="zoom on the wall")
             zoom.grid(alpha=0.3)
-        axes[1, 0].set_ylabel("height (mm)")
-        axes[0, 0].set_ylabel("height (m)")
+        for k in range(len(rows), n_rows * per_row):          # empty cells of the last row
+            axes[2 * (k // per_row), k % per_row].axis("off")
+            axes[2 * (k // per_row) + 1, k % per_row].axis("off")
         handles = [plt.Line2D([], [], marker="o", ls="", color="tab:blue", label=f"camera {args.target} (target)"),
                    plt.Line2D([], [], marker="o", ls="", color="tab:orange", label=f"camera {args.source}, aligned")]
         fig.legend(handles=handles, loc="lower center", ncol=2, frameon=False)
         fig.suptitle(f"{args.scene.rstrip('/').split('/')[-1]}: camera {args.source} aligned onto {args.target} from the "
                      "same RANSAC start — 2 cm side slice through a box")
-        fig.tight_layout(rect=(0, 0.04, 1, 1))
+        fig.tight_layout(rect=(0, 0.03, 1, 0.98))
         fig.savefig(args.output, dpi=110)
         print(f"  saved {args.output}")
 

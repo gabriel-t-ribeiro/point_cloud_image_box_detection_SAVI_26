@@ -124,27 +124,31 @@ The parameters are at the top of each module, with a comment saying what they do
 
 An interactive visual companion to this report is available in [`docs/index.html`](docs/index.html). All required methods, results, error tables, plots, and answers are documented below.
 
+> **Settings and dates.** The results below were measured with the code of the day they were written. On **2 Dec** two defaults changed after the studies in this report: **3 ICP passes** (4 → 2 → 1 cm, was 4 → 1 cm; registration error 3.1 → 2.3 mm on 11 scenes, see "How many ICP passes") and **`MIN_TABLE_FILL = 75 %`** (was 60 %; see Part 2). Box results change little (`stress_test3` 0.974 → 0.982, `level_4` 0.957 end to end); the tables of the older sections were not all measured again.
+
 ### Part 1 — Camera Registration (`gw/registration.py`)
 
 Each RGB-D cloud is captured in its own camera frame. For each camera $i$, we estimate $T_{0,i}$ (camera $i \to$ camera `000`):
 
 1. **Initial estimate:** FPFH features + RANSAC against neighbour $i - 1$, chained as $T_{0,i} = T_{0,i-1} T_{i-1,i}$. RANSAC runs 5 times and distinct solutions are kept as candidates. Camera `007` is also matched directly against camera `000` to close the camera ring.
-2. **Coarse-to-fine ICP:** Point-to-plane ICP (`4 cm` then `1 cm`) against all already-aligned clouds; the candidate with highest fitness wins.
+2. **Coarse-to-fine ICP:** Point-to-plane ICP (`4 cm`, `2 cm`, then `1 cm`; until 2 Dec `4 cm` then `1 cm`) against all already-aligned clouds; the candidate with highest fitness wins.
 3. **Global refinement (3 passes):** Every camera — including camera `000` — is refined against all others, then all poses are re-expressed in the refined camera-`000` frame: $T_i \leftarrow T_0^{-1} T_i$.
 
-| Scene | Before ring closure & cam-000 refinement | Now (mean over cameras) |
-|---|---|---|
-| `level_1` | 5.9 mm / 0.26° | **3.1 mm / 0.10°** |
-| `level_2` | 7.1 mm / 0.40° | **3.0 mm / 0.16°** |
-| `level_3_heights` | 100 mm (camera `007` lost) | **3.6 mm / 0.13°** |
-| `level_3_stacked` | 120 mm (camera `007` lost) | **4.4 mm / 0.19°** |
-| `level_4` | 8.3 mm / 0.36° | **2.7 mm / 0.08°** |
+| Scene | Before ring closure & cam-000 refinement | With them, 2 ICP passes (Nov) | 3 ICP passes (2 Dec, translation) |
+|---|---|---|---:|
+| `level_1` | 5.9 mm / 0.26° | 3.1 mm / 0.10° | **2.4 mm** |
+| `level_2` | 7.1 mm / 0.40° | 3.0 mm / 0.16° | **0.9 mm** |
+| `level_3_heights` | 100 mm (camera `007` lost) | 3.6 mm / 0.13° | **3.3 mm** |
+| `level_3_stacked` | 120 mm (camera `007` lost) | 4.4 mm / 0.19° | **2.3 mm** |
+| `level_4` | 8.3 mm / 0.36° | 2.7 mm / 0.08° | **3.0 mm** |
+
+(Mean over the cameras, one run each; the last column is from `./icp_study.py scene`, which reports the translation only.)
 
 *Difficulties solved:* In `level_3_heights` and `level_3_stacked`, RANSAC `007 -> 006` slipped by ~1 m while `007 -> 000` succeeded every time (fixed by ring closure). Leaving camera `000` fixed caused cameras `001`–`007` to agree with each other while drifting ~0.4° relative to `000` (fixed by refining `000` and re-anchoring $T_i \leftarrow T_0^{-1} T_i$).
 
 #### Registration error of every camera
 
-Translation (mm) / rotation (°) of every camera vs. the ground truth (rotation error = angle of $R_{est}^T R_{gt}$; camera `000` is the reference, error 0). Default noise, one end-to-end run each (`./main.py`, then `./evaluate.py`):
+Translation (mm) / rotation (°) of every camera vs. the ground truth (rotation error = angle of $R_{est}^T R_{gt}$; camera `000` is the reference, error 0). Default noise, one end-to-end run each (`./main.py`, then `./evaluate.py`), with **2 ICP passes** (before 2 Dec; with 3 passes the mean errors are 0.9–3.3 mm, see "How many ICP passes"):
 
 | Camera | `level_1` | `level_2` | `level_3_aligned` | `level_3_heights` | `level_3_rotated` | `level_3_widths` | `level_3_stacked` | `level_4` | `stress_test3` |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -193,16 +197,18 @@ In Parte 08 (exercise 3) running ICP twice — a coarse pass, then a fine one st
 
 | ICP schedule | error vs true pose | fitness at 1 cm | ICP time |
 |---|---:|---:|---:|
-| RANSAC start (no ICP) | 51.4 mm / 3.07° | 0.156 | — |
-| 1 ICP: 1 cm | 15.4 mm / 0.88° | 0.240 | 2.4 s |
-| 2 ICPs: 4 cm → 1 cm (before) | 4.6 mm / 0.34° | 0.245 | 2.3 s |
-| 3 ICPs: 4 cm → 2 cm → 1 cm | **2.1 mm / 0.19°** | 0.247 | 3.6 s |
-| 4 ICPs: 8 cm → 4 cm → 2 cm → 1 cm | 5.2 mm / 0.32° | 0.246 | 3.3 s |
-| 2 ICPs: 2 cm → 1 cm | 3.3 mm / 0.26° | 0.247 | 2.5 s |
+| RANSAC start (no ICP) | 96.0 mm / 3.85° | 0.153 | — |
+| 1 ICP: 1 cm | 22.2 mm / 1.26° | 0.232 | 1.9 s |
+| 2 ICPs: 4 cm → 1 cm (before) | 2.2 mm / 0.24° | 0.247 | 3.1 s |
+| **3 ICPs: 4 cm → 2 cm → 1 cm (now)** | **2.1 mm / 0.16°** | 0.248 | 3.5 s |
+| 4 ICPs: 8 cm → 4 cm → 2 cm → 1 cm | 5.2 mm / 0.32° | 0.247 | 2.4 s |
+| 2 ICPs: 2 cm → 1 cm | 4.5 mm / 0.30° | 0.246 | 2.0 s |
+
+(Open3D's RANSAC is not reproducible even with a seed: another run of the same command started 51 mm off, with 1 ICP 15.4 mm, 2 ICPs 4.6 mm, 3 ICPs 2.1 mm, 4 ICPs 5.2 mm, 2 cm → 1 cm 3.3 mm — the same ranking.)
 
 ![1 vs 2 vs 3 vs 4 ICPs on one pair](docs/assets/registration/icp_passes_pair.png)
 
-*Camera 001 (orange) aligned onto camera 000 (blue) from the same RANSAC start, a 2 cm side slice through the box (top) and a zoom across its wall (bottom): from RANSAC the two copies of the wall are 13 mm apart; one fine pass leaves them a few mm apart, and more, gentler passes bring them together.*
+*Camera 001 (orange) aligned onto camera 000 (blue) from the same RANSAC start; for each schedule a 2 cm side slice through the box and, below it, a zoom across its wall: from RANSAC the two copies of the wall are ~10 mm apart; one fine pass leaves them a few mm apart, and more, gentler passes bring them together.*
 
 **Whole scenes** (`./icp_study.py scene --scene ...`: the full registration, chain + ring + 3 refinement passes, once per schedule; mean / worst camera error in mm, one run each; 3–4 scenes ran at the same time, so their times are not used; see the timing below):
 
@@ -254,7 +260,7 @@ All well under 5 min. The 0.373 is **not** the ICP: that run registered best of 
 
 **Adopted on 2 Dec:** `ICP_THRESHOLDS = [0.04, 0.02, 0.01]` (3 passes) in `registration.py`.
 
-**On the tilted table it does not help** (`./icp_study.py pair --scene <30° tilted scene>`): there the RANSAC start itself is wrong — 737 mm / 33° off — and every schedule ends 0.5–0.7 m off: the ICP slides camera 001's table along camera 000's (one plane fixes only 3 of the 6 degrees of freedom, as in the background question above). Out of 20 RANSAC runs between these two cameras, **0** gave a start within 6 cm / 5° of the truth (on the 30° scene that works: 2 of 20, most others within 7–15 cm, which the coarse pass can pull in).
+**On the tilted table it does not help** (`./icp_study.py pair --scene <30° tilted scene>`): there the RANSAC start itself is wrong — 737 mm / 33° off — and every schedule ends 0.47–0.71 m off: the ICP slides camera 001's table along camera 000's (one plane fixes only 3 of the 6 degrees of freedom, as in the background question above). Out of 20 RANSAC runs between these two cameras, **0** gave a start within 6 cm / 5° of the truth (on the 30° scene that works: 2 of 20, most others within 7–15 cm, which the coarse pass can pull in).
 
 ![The same on the tilted table](docs/assets/registration/icp_passes_pair_tilt30.png)
 
@@ -358,7 +364,7 @@ End to end (our registration, `--num_boxes` known, one run each unless noted), o
 
 **Reading it:** up to 18° every scene works; from 25° on, 2 of 6 work and it depends on the scene; every failure is a **registration** failure (cameras 0.16–1.4 m off), never the table detection (with the true poses the tilted table is found in 11 of 12 runs). These runs used 2 ICP passes and `MIN_TABLE_FILL = 60 %` (before the 2 Dec changes); the ICP passes cannot fix these failures (see below: RANSAC's start is wrong).
 
-**So the table detection works on a tilted table, but above ~20° the registration often fails** (4 of the 6 scenes tilted 25° or more), depending on the layout — `level_2` at 30° works, `level_4` at 25° does not. It is not the table detection: registration does not use the table at all. In every failure the same thing happens: the first link of the chain (camera 001 against 000) gets a wrong pose, cameras 002–006, chained from it, follow it (~90° off, but consistent with each other), while 007, matched directly with 000 (ring closure), is right (6 mm); the refinement passes cannot recover from a consistent wrong group. The same cameras with the table flat register at 3 mm. **The wrong pose comes from RANSAC, not from ICP:** in 20 RANSAC runs between cameras 000 and 001 of the 30° scene, none gave a start within 6 cm / 5° of the truth, and no ICP schedule can recover from 0.5–0.7 m (see "How many ICP passes" above). Possible fixes (not done): try camera 001 also against camera 002 (more neighbours for RANSAC), or use the disagreement between the chain and the direct match of 007 (~90°) to flag the broken link and re-register that part of the ring.
+**So the table detection works on a tilted table, but above ~20° the registration often fails** (4 of the 6 scenes tilted 25° or more), depending on the layout — `level_2` at 30° works, `level_4` at 25° does not. It is not the table detection: registration does not use the table at all. In every failure the same thing happens: the first link of the chain (camera 001 against 000) gets a wrong pose, cameras 002–006, chained from it, follow it (~90° off, but consistent with each other), while 007, matched directly with 000 (ring closure), is right (6 mm); the refinement passes cannot recover from a consistent wrong group. The same cameras with the table flat register at 3 mm. **The wrong pose comes from RANSAC, not from ICP:** in 20 RANSAC runs between cameras 000 and 001 of the 30° scene, none gave a start within 6 cm / 5° of the truth, and no ICP schedule can recover from there (0.47–0.71 m) (see "How many ICP passes" above). Possible fixes (not done): try camera 001 also against camera 002 (more neighbours for RANSAC), or use the disagreement between the chain and the direct match of 007 (~90°) to flag the broken link and re-register that part of the ring.
 
 Why the tilt matters to the cameras (simulator ground truth): the cameras look down at the table at ~32°; tilting it by θ brings the downhill cameras to ~32° − θ above the table plane (at 35.5°, camera 003 is 3.5° *below* it). They still see the boxes' sides (15–16 k box points, vs 25–35 k), but the table top only edge-on or from under — less of the structure the pairwise match relies on near the table.
 
@@ -548,7 +554,7 @@ S2 does nothing for the floating box (the stray points act through the point ter
 
 The other 8 scenes are unchanged. (This table and the last column below come from a rebuilt input: Open3D's RANSAC in the segmentation is not seeded, so `stress_test3` without contact gave `0.980` here instead of `0.987`.)
 
-**Tested, not kept: weighting each point by its depth noise.** The simulator adds depth noise $\sigma = \texttt{depth\_std}\cdot z^2$ (`savi_box_simulator.py`; $z$ = depth along the camera's optical axis), the usual model of an RGB-D camera, so a point at 1.5 m is 2.25× noisier than one at 1 m. Least squares assumes the same $\sigma$ for every residual; the textbook fix is to divide each residual by its own $\sigma$ (as `GEOMETRY_SIGMA` / `COLOUR_SIGMA` do for the two kinds of error): $r_i \to r_i\,(z_{ref}/z_i)^2$, with $z_{ref}$ the median depth (so the weights average ~1 and `F_SCALE` keeps its meaning). Which camera saw a point is lost in the aggregation, so $z_i$ was its depth in the nearest camera that has it in front (occlusions ignored). Only the distance term was weighted, not the colour term.
+**Tested, not kept: weighting each point by its depth noise.** The simulator adds depth noise $\sigma = \sigma_d\, z^2$ ($\sigma_d$ = `depth_std` in `savi_box_simulator.py`; $z$ = depth along the camera's optical axis), the usual model of an RGB-D camera, so a point at 1.5 m is 2.25× noisier than one at 1 m. Least squares assumes the same $\sigma$ for every residual; the textbook fix is to divide each residual by its own $\sigma$ (as `GEOMETRY_SIGMA` / `COLOUR_SIGMA` do for the two kinds of error): $r_i \to r_i\,(z_{ref}/z_i)^2$, with $z_{ref}$ the median depth (so the weights average ~1 and `F_SCALE` keeps its meaning). Which camera saw a point is lost in the aggregation, so $z_i$ was its depth in the nearest camera that has it in front (occlusions ignored). Only the distance term was weighted, not the colour term.
 
 | `stress_test3`, Part 3 only | mean IoU | box 1 / box 7 IoU | Part 3 time |
 |---|---:|---:|---:|
@@ -673,7 +679,9 @@ Reproduce from `gw/` with `../.venv/bin/python benchmark_noise.py`.
 
 **The effect.** A real RGB-D camera measures depth with a small calibration error that differs from unit to unit (typically 0.5–2 %: the baseline and focal length of a stereo pair, or the projector of a structured-light camera, are never exactly the nominal ones). The professor's simulator has random noise per pixel (`depth_std`) but every camera measures the right scale on average. We added this effect to the simulator (our fork `SAVI_26-27`, `savi_box_simulator.py`): each image $i$ is a different camera with
 
-$$z_{measured} = k_i\, z_{true}, \qquad k_i \sim \mathcal{N}(1,\ \texttt{depth\_scale\_std}),$$
+$$z_{measured} = k_i\, z_{true}, \qquad k_i \sim \mathcal{N}(1,\ \sigma_k^2),$$
+
+with $\sigma_k$ = `depth_scale_std` (e.g. 0.01 = 1 %),
 
 applied before the existing depth noise. Since a pixel's point is $z\,K^{-1}[u, v, 1]^T$, scaling $z$ stretches that camera's whole cloud along its rays: a point 1.2 m away moves $(k_i - 1)\cdot 1.2$ m, e.g. 6 mm for $k_i = 1.005$. Each $k_i$ is written to `ground_truth.json` (`"depth_scale"`), like the photometry. It is off by default (`depth_scale_std = 0` in `base.json`): with it off, the generated scenes are byte-identical to the professor's version.
 
