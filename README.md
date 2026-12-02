@@ -271,8 +271,14 @@ Table detection on the true poses, 22 scenes × 3 runs (right = table normal wit
 | `level_4` layout | 15°, 10° | 0.974 | 0.974 |
 | `level_3_heights` layout | 0°, 25° | **0.000** (no table) | **0.955** |
 | `level_2` layout | 20°, 30° | — | 0.125 / 0.000 (2 runs: registration fails) |
+| `level_4` layout | 25°, 0° | — | 0.413 (registration 161 mm) |
+| `level_2` layout | 30°, 0° | — | **0.987** |
+| `level_4` layout | 0°, 30° | — | 0.000 (registration fails) |
+| `level_3_heights` layout | 0°, 30° | — | 0.102 (registration fails) |
 
-The 20° + 30° (36°) table is a **registration** failure, not a table one: twice the cameras agree with each other (ICP fitness and error as usual, ~6 mm) but are ~40° and 1.4 m off the truth; the same scene with the table flat (same cameras, same seed) registers at 3.3 mm, IoU 0.980. Cause not found yet; up to 25° it works.
+**So the table detection works on a tilted table, but above ~20° the registration often fails** (4 of the 6 scenes tilted 25° or more), depending on the layout — `level_2` at 30° works, `level_4` at 25° does not. It is not the table detection: registration does not use the table at all. In every failure the same thing happens: the first link of the chain (camera 001 against 000) picks a wrong pose (low ICP fitness, ~0.2), cameras 002–006, chained from it, follow it (~90° off, but consistent with each other), while 007, matched directly with 000 (ring closure), is right (6 mm); the refinement passes cannot recover from a consistent wrong group. The same cameras with the table flat register at 3 mm. Possible fix (not done): the chain and the direct match of 007 disagree by ~90°, which flags a broken link — then re-register the cameras of that part of the ring against both neighbours.
+
+Why the tilt matters to the cameras (simulator ground truth): the cameras look down at the table at ~32°; tilting it by θ brings the downhill cameras to ~32° − θ above the table plane (at 35.5°, camera 003 is 3.5° *below* it). They still see the boxes' sides (15–16 k box points, vs 25–35 k), but the table top only edge-on or from under — less of the structure the pairwise match relies on near the table.
 
 #### Separating objects on the table (Levels 1–4)
 
@@ -539,8 +545,8 @@ The experiment (`./colour_weight_study.py`, 77 s): `level_4`, true poses, the se
 
 The colour split and the colour residual were also tested at the other extreme: not wrong colours, but almost equal ones. We created a new scene based on `level_3_aligned`: two aligned boxes with very similar colours, at a colour difference of $\Delta E_{2000} = 5.51$, close to the range (about 1–5) that the human eye can just tell apart. The program identified and separated the two boxes, with a mean IoU of `0.979` (`level_3_aligned`, same layout and same colour, cannot be solved: `0.334`).
 
-![Scene with two aligned boxes of very similar colours](docs/assets/colour/similar_colors_scene.png)
-![Estimated boxes (green) over the points of the two similar-colour boxes](docs/assets/colour/similar_colors_boxes.png)
+![Scene with two aligned boxes of very similar colours](docs/assets/colors/similar_colours_scene.png)
+![Estimated boxes (green) over the points of the two similar-colour boxes](docs/assets/colors/similar_colours_boxes.png)
 
 *First image: the scene as a camera sees it (two aligned boxes, almost the same orange). Second image: the two boxes found, in green.*
 
@@ -692,7 +698,10 @@ source ../.venv/bin/activate
 ./run_presentation.py ../../SAVI_26-27_professor/Trabalho1/cenas_dia_apresentacao --boxes <scene>=<N> ...   # 2. number of boxes from his README
 ./show_result.py --scene ../../SAVI_26-27_professor/Trabalho1/cenas_dia_apresentacao/<scene>                 # 3. look at each one (no re-run)
 cd .. && git add gw/results_presentation && git commit -m "Presentation results" && git push           # 4. by minute ~25
+git tag -a apresentacao -m "Last commit before the evaluation" && git push origin apresentacao     # 5. tag it (also before the end)
 ```
+
+The tag `apresentacao` marks the commit we present from, so it is easy to find in the commit list (`git checkout apresentacao` works like `git checkout <id>`). Create and push it together with the results, before the half hour ends. If it has to move to a later commit (still inside the half hour): `git tag -fa apresentacao -m "..." && git push -f origin apresentacao`.
 
 - `run_presentation.py` runs `main.py` on every scene, 2 at a time, saves `result.json`, the trace, the plots and the log of each in `gw/results_presentation/<scene>/`, stops a scene after 8 min so one bad scene cannot use the half hour, and writes `summary.md`. `--skip_done` runs again only what has no result yet.
 - `show_result.py` prints the boxes and opens the 3D view (our boxes over the cloud built with our poses) from the saved files in ~15 s; `--gif fit.gif` also saves the optimization.
@@ -711,7 +720,7 @@ cd .. && git add gw/results_presentation && git commit -m "Presentation results"
 
 The professor's `git stash -u` / `git checkout <commit>` / `git checkout main` / `git stash pop` sequence was also tried on a copy of the repository: the results are there at the commit, unsaved files come back after `stash pop`. Everything shown at the presentation must be in that commit (code included).
 
-**Known weak spots** (if a scene tests them): cameras not in a ring (`random_camera`: registration fails), two boxes of the same colour flush or stacked with the same footprint (cannot be solved, see Level 3), colours closer than $\Delta E_{2000} \approx 5$ (tested down to 5.51, see Level 4), a table tilted ~35° or more (registration fails, see "Tilted table" in Part 2).
+**Known weak spots** (if a scene tests them): cameras not in a ring (`random_camera`: registration fails), two boxes of the same colour flush or stacked with the same footprint (cannot be solved, see Level 3), colours closer than $\Delta E_{2000} \approx 5$ (tested down to 5.51, see Level 4), a table tilted more than ~20° (registration often fails, see "Tilted table" in Part 2).
 
 ## Getting the professor's updates
 
