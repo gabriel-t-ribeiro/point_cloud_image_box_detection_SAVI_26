@@ -179,10 +179,10 @@
       <tr><th>Whole registration, 11 scenes (one run each)</th><th class="num">mean error</th><th>failures</th><th class="num">time</th></tr>
       <tr><td>1 ICP: 1 cm (3 scenes)</td><td class="num bad">—</td><td class="bad">level_4: 41 mm</td><td class="num">—</td></tr>
       <tr><td>2 ICPs: 4 → 1 cm (ours)</td><td class="num">3.1 mm</td><td>none</td><td class="num">reference</td></tr>
-      <tr><td><strong>3 ICPs: 4 → 2 → 1 cm</strong></td><td class="num best">2.3 mm</td><td class="best">none</td><td class="num">+10–20 %</td></tr>
-      <tr><td>2 ICPs: 2 → 1 cm</td><td class="num">best in several scenes</td><td class="bad">2 (17 and 54 mm)</td><td class="num">−15 %</td></tr>
+      <tr><td><strong>3 ICPs: 4 → 2 → 1 cm</strong></td><td class="num best">2.3 mm</td><td class="best">none</td><td class="num">+23 s per scene (~30 %)</td></tr>
+      <tr><td>2 ICPs: 2 → 1 cm</td><td class="num">best in several scenes</td><td class="bad">2 (17 and 54 mm)</td><td class="num">less</td></tr>
     </table></div>
-    <p class="note">A narrower first pass is more precise but cannot always reach RANSAC's start; three passes keep the 4 cm reach and add a gentler step: better in 10 of 11 scenes, never failed. On the 30° tilted table no schedule helps: RANSAC's start is 0.7 m off (0 of 20 RANSAC runs near the truth) and ICP only slides one table along the other.</p>
+    <p class="note">A narrower first pass is more precise but cannot always reach RANSAC's start; three passes keep the 4 cm reach and add a gentler step: better in 10 of 11 scenes, never failed. Timed one at a time: 2 passes 67–80 s, 3 passes 90–103 s, 4 passes (8 → 4 → 2 → 1 cm) 111–126 s per registration, with a little more accuracy on the 2 scenes tried. On the 30° tilted table no schedule helps: RANSAC's start is 0.7 m off (0 of 20 RANSAC runs near the truth) and ICP only slides one table along the other.</p>
 
     <!-- ================================================================ 2 -->
     <h2 id="photometry"><span class="step">2</span>Correct the colours</h2>

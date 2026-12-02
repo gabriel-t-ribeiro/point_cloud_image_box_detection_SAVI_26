@@ -201,7 +201,7 @@ In Parte 08 (exercise 3) running ICP twice — a coarse pass, then a fine one st
 
 *Camera 001 (orange) aligned onto camera 000 (blue) from the same RANSAC start, a 2 cm side slice through the box (top) and a zoom across its wall (bottom): from RANSAC the two copies of the wall are 13 mm apart; one fine pass leaves them a few mm apart, and more, gentler passes bring them together.*
 
-**Whole scenes** (`./icp_study.py scene --scene ...`: the full registration, chain + ring + 3 refinement passes, once per schedule; mean / worst camera error in mm, one run each; 3–4 scenes ran at the same time, so the times are only comparable with each other — 3 ICPs took ~10–20 % longer than 2, 2 cm → 1 cm ~15 % less):
+**Whole scenes** (`./icp_study.py scene --scene ...`: the full registration, chain + ring + 3 refinement passes, once per schedule; mean / worst camera error in mm, one run each; 3–4 scenes ran at the same time, so their times are not used; see the timing below):
 
 | Scene | 1 ICP: 1 cm | 2 ICPs: 4 → 1 cm (ours) | **3 ICPs: 4 → 2 → 1 cm** | 2 ICPs: 2 → 1 cm |
 |---|---:|---:|---:|---:|
@@ -220,7 +220,16 @@ In Parte 08 (exercise 3) running ICP twice — a coarse pass, then a fine one st
 
 - **One pass is not enough:** a single 1 cm pass cannot pull in a start that is a few cm off (`level_4`: 41 mm).
 - **A narrower first pass is more precise but can fail:** 2 cm → 1 cm was the best in several scenes, but in 2 of 11 RANSAC's start was too far for 2 cm (17 and 54 mm).
-- **Three passes get both:** the 4 cm pass keeps the reach, the 2 cm pass gets close with fewer wrong correspondences, the 1 cm pass settles: never failed, better than 4 → 1 cm in 10 of 11 scenes, mean error 3.1 → 2.3 mm (−27 %), worst camera at most 6.3 mm instead of 8.6, for ~10–20 % more time.
+- **Three passes get both:** the 4 cm pass keeps the reach, the 2 cm pass gets close with fewer wrong correspondences, the 1 cm pass settles: never failed, better than 4 → 1 cm in 10 of 11 scenes, mean error 3.1 → 2.3 mm (−27 %), worst camera at most 6.3 mm instead of 8.6, for ~23 s more per scene (see the timing below).
+
+**Time, one registration at a time** (the times above ran 3–4 scenes at once): each extra pass costs ~23 s per scene, ~30 % — every RANSAC candidate of every camera and every refinement pass goes through all the passes.
+
+| Scene | 2 ICPs: 4 → 1 cm | 3 ICPs: 4 → 2 → 1 cm | 4 ICPs: 8 → 4 → 2 → 1 cm |
+|---|---:|---:|---:|
+| `level_4` | 80 s, 4.2 / 6.6 mm | 103 s, 3.7 / 6.3 mm | 126 s, 2.9 / 5.6 mm |
+| `stress_test3` | 67 s, 3.1 / 6.0 mm | 90 s, 1.8 / 3.1 mm | 111 s, 1.6 / 2.7 mm |
+
+A fourth pass (8 cm first) improved these two scenes a little more, for another ~23 s; it was not tried on the other 9.
 
 **On the tilted table it does not help** (`./icp_study.py pair --scene <30° tilted scene>`): there the RANSAC start itself is wrong — 737 mm / 33° off — and every schedule ends 0.5–0.7 m off: the ICP slides camera 001's table along camera 000's (one plane fixes only 3 of the 6 degrees of freedom, as in the background question above). Out of 20 RANSAC runs between these two cameras, **0** gave a start within 6 cm / 5° of the truth (on the 30° scene that works: 2 of 20, most others within 7–15 cm, which the coarse pass can pull in).
 
