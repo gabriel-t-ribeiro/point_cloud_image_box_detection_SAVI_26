@@ -25,6 +25,7 @@ gw/                  our code
     sensor_effects_compare.py Extra: depth scale error vs quantization (registration, end to end, true poses)
     icp_study.py             Part 1: 1 vs 2 vs 3 ICP passes and their tolerances (one pair with pictures, whole scenes)
     icp_passes_plot.py       Part 1 figure: error per scene and time vs number of ICP passes
+    coverage_trap_plot.py    Part 2 figure: why MIN_TABLE_FILL rejects the plane through the box tops
     photometry.py            Extra  – gain/bias exposure correction across cameras
     segmentation.py          Part 2 – table plane, table frame, objects & chromaticity split
     contact_plot.py          side view of a stack fitted without / with the contact residual (Pages figure)
@@ -245,7 +246,11 @@ A fourth pass (8 cm first) improved these two scenes a little more, for another 
 | **3 ICPs: 4 → 2 → 1 cm (now)** | 116 s | 0.981 |
 | 4 ICPs: 8 → 4 → 2 → 1 cm | 134 s | 0.373 |
 
-All well under 5 min. The 0.373 is **not** the ICP: that run registered best of the three (1.3 mm mean), but the table detection picked the plane through the box tops (0.94 × 0.50 m, 64 % covered) instead of the table — the same weak spot as in "Tilted table" (it happens in ~1 of 8 runs on `stress_test3`; real tables are 94–98 % covered, that plane 61–64 %, against the `MIN_TABLE_FILL = 60 %` threshold of the time). **Fixed on 2 Dec:** `MIN_TABLE_FILL = 75 %`, which leaves a wide margin on both sides.
+All well under 5 min. The 0.373 is **not** the ICP: that run registered best of the three (1.3 mm mean), but the table detection picked the plane through the box tops (0.94 × 0.50 m, 64 % covered) instead of the table — the same weak spot as in "Tilted table" (it happens in ~1 of 8 runs on `stress_test3`; real tables are 94–98 % covered, that plane 61–64 %, against the `MIN_TABLE_FILL = 60 %` threshold of the time). **Fixed on 2 Dec:** `MIN_TABLE_FILL = 75 %`, which leaves a wide margin on both sides (the trap 0 of 8 runs after the change; `stress_test3` end to end with 3 ICP passes and 75 %: IoU 0.982 in 118 s).
+
+![MIN_TABLE_FILL is a shape test](docs/assets/segmentation/coverage_trap.png)
+
+*Why the coverage rejects it: it is a **shape** test, not a size test — how much of the rectangle around a plane's points is filled (2 cm cells; holes enclosed by covered cells, under the boxes, count as covered). The real table is one solid surface (97 %); the trap plane is the rims of two box clusters and the top of the small box at the same height, islands in a mostly empty rectangle (61 %). "Pick the biggest plane" would not be safer: in the tilted scenes a surface in the room (1.12 m²) was bigger than the table (1.01 m²). Its rectangle sticks out of the table (left), which is why the "lies on the table" rule did not catch it. Reproduce from `gw/`: `./coverage_trap_plot.py --output ...` (~10 s).*
 
 **Adopted on 2 Dec:** `ICP_THRESHOLDS = [0.04, 0.02, 0.01]` (3 passes) in `registration.py`.
 
