@@ -129,6 +129,7 @@
       <a href="#depth-scale">Extra: sensor effects</a>
       <a href="#presentation">Presentation day</a>
       <a href="#presentation-results">Results of the 5 scenes</a>
+      <a href="#difficulties">Difficulties</a>
       <a href="#commands">Run it</a>
     </nav>
 
@@ -188,6 +189,7 @@
     <figure><img src="assets/registration/icp_passes_summary.png" alt="ICP passes: error per scene and time" loading="lazy" /><figcaption>Left: mean camera error per scene and schedule (log scale; 4 passes, 8 → 4 → 2 → 1 cm, only measured on level_4 and stress_test3). Right: one registration at a time — each pass costs ~23 s per scene and gains a little accuracy.</figcaption></figure>
     <p class="note">The whole program on stress_test3 (8 boxes): 102 s with 2 passes (IoU 0.974), 116 s with 3 (0.981), 134 s with 4 — all far below 5 min. The 4-pass run registered best (1.3 mm) but scored 0.373 because the table detection picked the plane through the box tops (64 % covered vs 94–98 % for real tables; it happens in ~1 of 8 runs on this scene), not because of the ICP.</p>
     <p class="note">A narrower first pass is more precise but cannot always reach RANSAC's start; three passes keep the 4 cm reach and add a gentler step: better in 10 of 11 scenes, never failed. Timed one at a time: 2 passes 67–80 s, 3 passes 90–103 s, 4 passes (8 → 4 → 2 → 1 cm) 111–126 s per registration, with a little more accuracy on the 2 scenes tried. On the 30° tilted table no schedule helps: RANSAC's start is 0.7 m off (0 of 20 RANSAC runs near the truth) and ICP only slides one table along the other.</p>
+    <figure><img src="assets/registration/icp_passes_pair_tilt30.png" alt="ICP passes on the 30 degree tilted table" loading="lazy" /><figcaption>The same comparison on the 30° tilted table: RANSAC's start is far off (737 mm), and every ICP schedule ends 0.47–0.71 m off — the two tables end on the same plane, slid along each other. (The wall zoom is not meaningful here: the wall is tilted.)</figcaption></figure>
 
     <!-- ================================================================ 2 -->
     <h2 id="photometry"><span class="step">2</span>Correct the colours</h2>
@@ -539,6 +541,14 @@
     <p class="note">Too much weight on colour: wrong colours drag the boxes. Too little: the colour no longer places the seam between flush boxes. 0.15–0.5 is a plateau, so $\sigma_c$ is tuned but not sensitive.</p>
     </details>
 
+    <details open><summary>Level 4: very similar colours</summary>
+    <p>The other extreme of the colour tests: not wrong colours but almost equal ones. A scene based on level_3_aligned, two aligned boxes with very similar colours, $\Delta E_{2000} = 5.51$ apart (the human eye just tells colours apart at about 1–5; config <code>gw/configs/level_3_diff_colors.json</code>). The program separated the two boxes: mean IoU <strong>0.979</strong> — the same layout with the same colour cannot be solved (0.334).</p>
+    <div class="figs">
+      <figure><img src="assets/colors/similar_colours_scene.png" alt="two aligned boxes of very similar colours" loading="lazy" /><figcaption>The scene as a camera sees it: almost the same orange.</figcaption></figure>
+      <figure><img src="assets/colors/similar_colours_boxes.png" alt="the two boxes found" loading="lazy" /><figcaption>The two boxes found, in green.</figcaption></figure>
+    </div>
+    </details>
+
     <details open><summary>Levels 1 &amp; 2: Bounding Box vs. Optimization across sensor noise</summary>
     <p>To treat the bounding-box baselines fairly, <code>gw/bounding_box.py</code> removes statistical outliers first (<code>remove_statistical_outlier(nb_neighbors=20, std_ratio=2.0)</code>) for <code>open3d</code>, <code>open3d_minimal</code>, and <code>planes</code>. We swept the simulator's sensor noise (<code>depth_std</code>, <code>flying_pixels</code>, <code>edge_dropouts</code>, <code>color_std</code>, <code>blur_px</code>, <code>misalignment_px</code>) from <code>0.0x</code> (<code>--no_noise</code>) to <code>3.0x</code> <code>base.json</code> on Level 1 (1 box) and Level 2 (3 separated boxes). Green = best in its row.</p>
     <div class="table-wrap"><table>
@@ -646,6 +656,20 @@
     <p class="note">Ours in green, the truth in red (almost hidden under the green: they coincide). Every box within 2.3 mm in size and 1.7 mm in position at 20°; all at z = 0 on the tilted table. Rendered with <code>./render_scene.py</code>.</p>
     <p class="note">cena_1: turning off the ring closure and the refinement passes did not help, so the failure is in the first neighbour matches (7 handheld views, not enough overlap); the fix would be matching every camera against all the others. Table tilted 15° (our scene): registration 1.7 mm, all boxes within 2 mm in size, z = 0 on the tilted table.</p>
 
+    <!-- ================================================================ difficulties -->
+    <h2 id="difficulties">Difficulties encountered</h2>
+    <ol>
+      <li><strong>Registration lost cameras:</strong> RANSAC between neighbours sometimes slid ~1 m, and with camera 000 fixed the others drifted ~0.4° from it. Solved with ring closure, several RANSAC attempts with ICP picking the best, and refinement passes that re-align every camera, 000 included. A speed-up that refined only the best candidate lost three cameras (IoU 0.977 → 0.507) and was reverted.</li>
+      <li><strong>Run-to-run variation:</strong> RANSAC is not reproducible (~1 mm, up to ~0.01 IoU), so box-fitting changes were compared on the true poses.</li>
+      <li><strong>The table plane:</strong> the floor and big box tops are planes too. Solved with the coverage test, the "lies on a bigger plane" rule and removing the floor; later, the tilted table needed the floor as vertical, a retry with more planes and a parallel test.</li>
+      <li><strong>Colours:</strong> box sides are darker than tops, and with exposure changes every camera sees different colours: chromaticity peaks and the photometric correction.</li>
+      <li><strong>Bounding-box oversizing:</strong> Open3D's box encloses the noise; our initial box uses the median wall positions.</li>
+      <li><strong>Boxes growing for free, overlapping, splitting wrongly:</strong> the face-support term, the overlap penalty and the interior-point penalty.</li>
+      <li><strong>Unknown number of boxes:</strong> evidence from unexplained faces and an acceptance test; three bugs followed (a split never proposed, a floating box pulled down by flying pixels, stacked boxes floating a few mm).</li>
+      <li><strong>Misleading diagnostics:</strong> costs compared over different numbers of points, and a parameter plot of the final fit only (flat lines); both redone.</li>
+      <li><strong>Time:</strong> registration is most of the ~1.5–2 min per scene, and ICP (not RANSAC) is 88 % of it.</li>
+    </ol>
+
     <!-- ================================================================ run -->
     <h2 id="commands">Run it</h2>
     <p><strong>One command:</strong> <code>cd gw && ./demo.sh</code> shows our saved result on stress_test3 (8 boxes) in a 3D window in ~15 s, with the true boxes in red; <code>./demo.sh run</code> computes it again (~2 min).</p>
@@ -657,6 +681,8 @@
 ./main.py --scene scenes/level_1 --num_boxes 1 --bbox open3d       # the assignment's base method
 ./evaluate.py --scene scenes/level_4 --eval_segmentation           # errors against ground_truth.json
 ./segmentation_plots.py --scene scenes/level_4 --poses true        # the table-plane figures</code></pre>
+      <h2 id="ai-use">AI use declaration</h2>
+    <p>While developing this project, the authors used Claude (Anthropic, Claude Opus 5.5) and Gemini 4 (Google) to help write, review and debug the code, to explain the methods and their parameters, to run and compare experiments, to generate figures, and to draft and edit the documentation, the README and this site. After using these tools, the authors reviewed, tested and edited the content as needed and take full responsibility for the code, the results and the integrity of this work.</p>
   </main>
 
   <script>
